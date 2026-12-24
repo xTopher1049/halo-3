@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so (0.13.5 only; run by build.sh)"""
+import sys,struct,zipfile,zlib,hashlib
+src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper=[open(x,'rb').read() for x in sys.argv[3:8]]
+OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
+PAD=0x1362460
+def patch_so(b):
+    assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'
+    b=bytearray(b); T=0x4000
+    w=lambda va:struct.unpack_from('<I',b,va-T)[0]
+    def put(va,x): struct.pack_into('<I',b,va-T,x)
+    # 1. stick scaling
+    assert w(0x9b81ec)==0x79c023e9 and len(stick)<=0x1f0
+    assert len(stick)==0x78 and len(hooks)==0xfc
+    body=stick+hooks
+    b[0x9b81ec-T:0x9b83dc-T]=body+b'\x1f\x20\x03\xd5'*((0x1f0-len(body))//4)
+    for i,(f,first) in enumerate(((0x1176740,0xf81f0ff2),(0x1176818,0xa9b97bfd),(0x1179160,0xa9ba7bfd))):
+        assert w(f)==first==struct.unpack_from('<I',hooks,28*i+20)[0],(hex(f),hex(w(f)),hex(first))
+        put(f,0x14000000|((0x9b8264+28*i-f)>>2&0x3ffffff))
+    # one instruction each, replaced by a call: single sounds' 0 dB cap (start, update), loops' volume, left/right
+    for va,old,at in ((0xe70f04,0x1e2e7800,112),(0xe711bc,0x1e2e7800,112),(0xe65650,0xbd0063e0,84),(0xa8f788,0x7100071f,140),
+                      (0x93f348,0xb9400353,168),
+                      (0xfefa38,0xb95982a8,196),
+                      # a light about to go into a view's list of simple lights
+                      (0xd3b130,0xb990466a,224)):
+        assert w(va)==old,(hex(va),hex(w(va)))
+        put(va,0x94000000|((0x9b8264+at-va)>>2&0x3ffffff))
+    # 2. first person and vehicle cameras read our values
+    def redirect(adrp,ldr,rn,rt,target):
+        p=(target>>12)-(adrp>>12)
+        assert w(adrp)&0x9f00001f==0x90000000|rn and w(ldr)&0xffc003ff==0xbd400000|rn<<5|rt
+        put(adrp,0x90000000|(p&3)<<29|(p>>2&0x7ffff)<<5|rn); put(ldr,0xbd400000|(target&0xfff)//4<<10|rn<<5|rt)
+    redirect(0x826258,0x826264,8,1,PAD+4)
+    redirect(0x828480,0x82848c,9,9,PAD+8)
+    # 3. our values, in the alignment gap between .data and .bss
+    ph=64+56*4; t,f,off,va,_,fs,ms,al=struct.unpack_from('<IIQQQQQQ',b,ph)
+    assert (t,off,va,fs)==(1,0x1277000,0x1283000,0xdf460)
+    struct.pack_into('<Q',b,ph+32,fs+0x20)
+    struct.pack_into('<hhffI16x',b,off+fs,1638,1638,1.0,1.22173047,0x3b465a44)
+    return bytes(b)
+
+def patch_xml(d,m,A=8):
+    '''new texts for a binary XML file (its string pool is at 8) or the resource table (at 12)'''
+    t,h,s,n,sc,f,ss,st=struct.unpack_from('<HHIIIIII',d,A)
+    assert t==1 and sc==0; u8=f&256
+    S=[]
+    for i in range(n):
+        o=A+ss+struct.unpack_from('<I',d,A+28+4*i)[0]
+        if u8:
+            assert d[o]<128 and d[o+1]<128; S.append(d[o+2:o+2+d[o+1]].decode()); continue
+        l=struct.unpack_from('<H',d,o)[0]
+        S.append(d[o+2:o+2+2*l].decode('utf-16le'))
+    N=[m(x) for x in S]
+    off=[];data=b''
+    for x in N:
+        off.append(len(data))
+        if u8: assert len(x)<128; data+=bytes([len(x),len(x.encode())])+x.encode()+b'\0'; continue
+        data+=struct.pack('<H',len(x))+x.encode('utf-16le')+b'\0\0'
+    data+=b'\0'*(-len(data)%4); size=28+4*n+len(data)
+    pool=struct.pack('<HHIIIIII',1,28,size,n,0,f&~1,28+4*n,0)+struct.pack('<%dI'%n,*off)+data
+    out=pool+d[A+s:]
+    print([ (a,c) for a,c in zip(S,N) if a!=c])
+    return d[:4]+struct.pack('<I',A+len(out))+d[8:A]+out
+def manifest(x):
+    if x==OLD: return NEW
+    if x.startswith('.Halo3') or x in('.InstallResultActivity','.PrewarmService'): return OLD+x
+    if x=='Halo 3': return 'Halo 3 (custom)'
+    return x
+
+zi=zipfile.ZipFile(src); out=open(dst,'wb'); cd=b''; cnt=0
+items=[(i.filename,i.compress_type,None) for i in zi.infolist()]+[('classes2.dex',8,dex2),('lib/arm64-v8a/libhalo3tuning.so',0,helper)]
+for name,ctype,d in items:
+    if name.startswith('META-INF/'): continue
+    if d is None: d=zi.read(name)
+    if name=='classes.dex': d=dex
+    if name.endswith('/libhalo3.so'): d=patch_so(d)
+    elif name=='AndroidManifest.xml': d=patch_xml(d,manifest)
+    elif name=='res/xml/shortcuts.xml': d=patch_xml(d,lambda x:NEW if x==OLD else x)
+    elif name=='resources.arsc': d=patch_xml(d,lambda x:'Launcher Settings' if x=='Setup & Updates' else x,12)
+    st=ctype==0; c=d
+    if not st: z=zlib.compressobj(9,8,-15); c=z.compress(d)+z.flush()
+    fn=name.encode(); pos=out.tell(); ex=b''
+    if st:
+        a=16384 if fn.endswith(b'.so') else 4
+        p=-(pos+30+len(fn)+6)%a; ex=struct.pack('<HHH',0xd935,2+p,a)+b'\0'*p
+    hd=struct.pack('<HHHHHIII',0x0,ctype,0,0x21,0,0,0,0)
+    core=struct.pack('<HHHHHIIIH',20,0,ctype,0,0x21,zlib.crc32(d),len(c),len(d),len(fn))
+    out.write(b'PK\3\4'+core+struct.pack('<H',len(ex))+fn+ex+c)
+    cd+=b'PK\1\2'+struct.pack('<H',20)+core+struct.pack('<HHHHII',0,0,0,0,0,pos)+fn; cnt+=1
+p=out.tell(); out.write(cd+b'PK\5\6'+struct.pack('<HHHHIIH',0,0,cnt,cnt,len(cd),p,0)); out.close()

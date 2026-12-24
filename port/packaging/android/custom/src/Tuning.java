@@ -1,0 +1,180 @@
+package io.github.summers_aaron.halo3;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.system.Os;
+import android.util.Log;
+import android.view.View;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+/** Stick dead zones, field of view and louder guns for the patched build. */
+public final class Tuning {
+    private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
+    static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash;
+    private static Switch intro;
+    private static File file;
+
+    static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash);
+
+    // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
+    private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
+    private static File file(Context c) { return new File(c.getFilesDir(), "tuning.properties"); }
+    // Kept as a percentage, 100 to 1000; steps between whole multiples come from earlier builds.
+    private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 200, 100, 1000) + 50) / 100 * 100)); }
+    // 0 off, 1 on. Earlier builds kept a delay in ticks: 3 was off, 4 to 12 on.
+    private static int tap(Properties p) { int t = value(p, "tap", 1, 0, 12); return t == 0 || t == 3 ? 0 : 1; }
+    // 0 original, 1 realistic. Earlier builds had a wider 2.
+    private static int flash(Properties p) { return value(p, "flash", 0, 0, 1); }
+    private static Properties load(File f) {
+        Properties p = new Properties();
+        try (InputStream in = new FileInputStream(f)) { p.load(in); }
+        catch (IOException | IllegalArgumentException e) { p.clear(); }
+        return p;
+    }
+    private static int value(Properties p, String key, int fallback, int low, int high) {
+        try { return Math.max(low, Math.min(high, Integer.parseInt(p.getProperty(key, "").trim()))); }
+        catch (NumberFormatException e) { return fallback; }
+    }
+    // Every map the game may load, one path a line: the disc's, and drop-in map packs.
+    private static void maps(File dir, int depth, StringBuilder out) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) { if (depth > 0) maps(f, depth - 1, out); }
+            else if (f.getName().toLowerCase(Locale.ROOT).endsWith(".map") && out.length() < 30000)
+                out.append(f.getAbsolutePath()).append('\n');
+        }
+    }
+    private static String maps(Activity a) throws IOException {
+        StringBuilder out = new StringBuilder();
+        File root = a.getExternalFilesDir(null);
+        String set = new GameIni(new File(a.getFilesDir(), "halo3.ini")).get("paths", "maps_dir", "");
+        if (!set.isEmpty()) {
+            File dir = new File(set);
+            if (!dir.isAbsolute()) dir = new File(a.getFilesDir(), set);
+            maps(dir, 1, out);
+        }
+        if (root != null) maps(new File(root, "maps"), 0, out);
+        String data = a.getIntent().getStringExtra("userData");
+        File user = data != null ? new File(data) : a.getFilesDir();
+        maps(new File(user, "dlc"), 3, out);
+        maps(new File(user, "dlc_cache"), 3, out);
+        return out.toString();
+    }
+
+    /** Called by Halo3GameActivity before NativeActivity starts the game thread. */
+    public static void start(Activity a) {
+        try {
+            // The game's own switch for its opening movie. Read before the game starts, so set it first.
+            Os.setenv("HALO3_SKIP_INTRO", "" + value(load(own(a)), "skipintro", 0, 0, 1), true);
+        } catch (Throwable t) { Log.e("Halo3Tuning", "The intro will play", t); }
+        try {
+            Properties p = load(file(a));
+            int l = value(p, "left", 5, 0, MAX_DEAD_ZONE), r = value(p, "right", 5, 0, MAX_DEAD_ZONE);
+            int f = value(p, "fov", 70, MIN_FOV, MAX_FOV);
+            int w = value(p, "weapon", 1, 0, 1), g = guns(p);
+            String list = "";
+            try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
+            System.loadLibrary("halo3");
+            System.loadLibrary("halo3tuning");
+            int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p));
+            Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
+        } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
+    }
+
+    /** Called by the launcher's Settings dialog. */
+    public static void add(Activity a, LinearLayout form) {
+        file = file(a);
+        Properties p = load(file);
+        left = row(a, form, "Left stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "left", 5, 0, MAX_DEAD_ZONE));
+        right = row(a, form, "Right stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "right", 5, 0, MAX_DEAD_ZONE));
+        fov = row(a, form, "Field of view (70\u00b0 is standard)", MIN_FOV, MAX_FOV, "\u00b0", value(p, "fov", 70, MIN_FOV, MAX_FOV));
+        weapon = spinner(a, form, "Weapon size on screen",
+                new String[] {"Shrinks with wider FOV", "Same as standard"}, value(p, "weapon", 1, 0, 1));
+        String[] volumes = new String[10];
+        for (int i = 0; i < volumes.length; i++) volumes[i] = (i + 1) + "x";
+        guns = spinner(a, form, "Louder guns (yours only, 1x is standard)", volumes, guns(p) / 100 - 1);
+        tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
+        aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
+        flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
+        TextView note = new TextView(a);
+        note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Graphics, and Audio & Network.");
+        note.setTextSize(14);
+        note.setTextColor(MUTED);
+        form.addView(note);
+    }
+    /** Called by the launcher's Settings dialog, just above its own switch for skipping the launcher. */
+    public static void addIntro(Activity a, LinearLayout form) {
+        intro = new Switch(a);
+        intro.setText("Skip intro videos");
+        intro.setMinHeight((int)(56 * a.getResources().getDisplayMetrics().density));
+        intro.setChecked(value(load(own(a)), "skipintro", 0, 0, 1) == 1);
+        form.addView(intro);
+    }
+    /** Called as the launcher opens. When it is only passing through on the way to the game, it stays out of sight; it shows
+     *  itself if the game has not covered it after a moment: shaders to prepare, files missing, an error. */
+    public static void boot(Activity a) {
+        try {
+            final View content = a.findViewById(android.R.id.content);
+            Intent i = a.getIntent();
+            boolean setup = i != null && "io.github.summers_aaron.halo3.SETUP".equals(i.getAction());
+            boolean hide = !setup && a.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean("auto", false);
+            content.setVisibility(hide ? View.INVISIBLE : View.VISIBLE);
+            if (hide) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() { content.setVisibility(View.VISIBLE); }
+            }, 3000);
+        } catch (RuntimeException e) { Log.w("Halo3Tuning", "Launcher shown", e); }
+    }
+    private static Spinner row(Activity a, LinearLayout form, String title, int low, int high, String unit, int now) {
+        String[] items = new String[high - low + 1];
+        for (int i = 0; i < items.length; i++) items[i] = (low + i) + unit;
+        return spinner(a, form, title, items, now - low);
+    }
+    private static Spinner spinner(Activity a, LinearLayout form, String title, String[] items, int selected) {
+        float dp = a.getResources().getDisplayMetrics().density;
+        TextView label = new TextView(a);
+        label.setText(title);
+        label.setTextSize(14);
+        label.setTextColor(CYAN);
+        label.setPadding(0, (int)(12 * dp), 0, 0);
+        form.addView(label);
+        Spinner s = new Spinner(a);
+        s.setId(View.generateViewId());
+        label.setLabelFor(s.getId());
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(a, android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(adapter);
+        s.setSelection(selected);
+        s.setMinimumHeight((int)(48 * dp));
+        form.addView(s);
+        return s;
+    }
+    public static void save() throws IOException {
+        if (file == null || left == null) return;
+        Properties p = new Properties();
+        p.setProperty("left", "" + left.getSelectedItemPosition());
+        p.setProperty("right", "" + right.getSelectedItemPosition());
+        p.setProperty("fov", "" + (MIN_FOV + fov.getSelectedItemPosition()));
+        p.setProperty("weapon", "" + weapon.getSelectedItemPosition());
+        p.setProperty("guns", "" + (100 + 100 * guns.getSelectedItemPosition()));
+        p.setProperty("tap", "" + tap.getSelectedItemPosition());
+        p.setProperty("aim", "" + aim.getSelectedItemPosition());
+        p.setProperty("flash", "" + flash.getSelectedItemPosition());
+        store(p, file);
+        if (intro == null) return;
+        Properties mine = new Properties();
+        mine.setProperty("skipintro", intro.isChecked() ? "1" : "0");
+        store(mine, new File(file.getParentFile(), "launcher.properties"));
+    }
+    private static void store(Properties p, File to) throws IOException {
+        File tmp = new File(to.getPath() + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) { p.store(out, null); }
+        if (!tmp.renameTo(to)) throw new IOException("Could not save the settings.");
+    }
+}

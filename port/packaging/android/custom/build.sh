@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# build.sh OFFICIAL.apk OUT.apk : needs clang, lld, apktool, dalvik-exchange, apksigner, android-23 jar
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); in=$(realpath "$1"); out=$(realpath -m "$2"); w=$(mktemp -d)
+# your own signing key; keep it: an app only updates over one signed with the same key. See README.md.
+ks=$(realpath "${KEYSTORE:?set KEYSTORE to your signing key}"); export KEYSTORE_PASS="${KEYSTORE_PASS:?set KEYSTORE_PASS to its password}"
+trap 'rm -rf "$w"' EXIT; cd "$w"
+# stick routine: link at its real address so adrp resolves
+sed 's/^\.equ PAD.*//; s/PADSYM/pad/; s/^start:/.globl start\nstart:/' "$here/src/stick.s" > stick.s
+clang --target=aarch64-linux-android28 -c stick.s -o stick.o
+ld.lld -o stick.elf stick.o -Ttext=0x9b81ec --defsym=pad=0x1362000 -e start --noinhibit-exec
+llvm-objcopy-18 -O binary -j .text stick.elf stick.bin 2>/dev/null || llvm-objcopy -O binary -j .text stick.elf stick.bin
+# entry hooks, right after the stick routine
+clang --target=aarch64-linux-android28 -c "$here/src/hooks.s" -o hooks.o
+ld.lld -o hooks.elf hooks.o -Ttext=0x9b8264 --defsym=pad=0x1362000 --defsym=f0=0x1176740 --defsym=f1=0x1176818 --defsym=f2=0x1179160 -e stub_0
+llvm-objcopy-18 -O binary -j .text hooks.elf hooks.bin 2>/dev/null || llvm-objcopy -O binary -j .text hooks.elf hooks.bin
+# helper library
+stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
+stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
+stub libc.so open read pread write close rename mprotect malloc free memset memcpy clock_gettime
+clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wall -fvisibility=hidden -c "$here/src/tuning.c" -o tuning.o
+clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
+ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 --hash-style=both -s -o libhalo3tuning.so tuning.o cap.o libdl.so liblog.so libc.so
+# java
+mkdir cls jstub; printf "package io.github.summers_aaron.halo3; final class GameIni { GameIni(java.io.File f) throws java.io.IOException {} String get(String a, String b, String c) { return c; } }" > jstub/GameIni.java; javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" jstub/GameIni.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io >/dev/null
+rm -f cls/io/github/summers_aaron/halo3/GameIni.class; dalvik-exchange --dex --min-sdk-version=26 --output=classes2.dex cls
+# launcher hooks
+apktool d -r -f -o s "$in" >/dev/null 2>&1
+python3 - <<'P'
+d='s/smali/io/github/summers_aaron/halo3/'; T='Lio/github/summers_aaron/halo3/Tuning;->'
+f=d+'Halo3LauncherActivity.smali'; s=open(f).read()
+def one(s,a,start=0):
+    i=s.index(a,start); assert s.find(a,i+1)<0,a; return i
+i=one(s,'const-string v2, "Shadow resolution"'); m=s.index('    move-result-object v12\n',i); assert m-i<900
+m+=len('    move-result-object v12\n')
+s=s[:m]+'\n    invoke-static {v15, v6}, '+T+'add(Landroid/app/Activity;Landroid/widget/LinearLayout;)V\n'+s[m:]
+i=one(s,'    const-string v4, "shadow_resolution"')
+s=s[:i]+'    invoke-static {}, '+T+'save()V\n\n'+s[i:]
+# skipping the intro, and the launcher itself
+i=one(s,'const-string v1, "Auto-launch when ready"'); m=s.rindex('    new-instance v5, Landroid/widget/Switch;\n',0,i); assert i-m<200
+s=s[:m]+'    invoke-static {v15, v6}, '+T+'addIntro(Landroid/app/Activity;Landroid/widget/LinearLayout;)V\n\n'+s[m:]
+def put(a,b):
+    global s
+    one(s,a); s=s.replace(a,b)
+put('"Auto-launch when ready"','"Start the game right away (skip this launcher)"')
+put('"Long-press the app icon for Setup & Updates."','"To get back here, long-press the app icon and tap Launcher Settings."')
+L='Lio/github/summers_aaron/halo3/Halo3LauncherActivity;->'; B='\n    invoke-static {p0}, '+T+'boot(Landroid/app/Activity;)V\n'
+i=s.index('.method protected onCreate('); a='    invoke-direct {p0}, '+L+'layout()V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onCreate('):i]; s=s[:i]+B+s[i:]
+i=s.index('.method protected onNewIntent('); a='    invoke-virtual {p0, p1}, '+L+'setIntent(Landroid/content/Intent;)V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onNewIntent('):i]; s=s[:i]+B+s[i:]
+open(f,'w').write(s)
+f=d+'Halo3GameActivity.smali'; s=open(f).read()
+i=one(s,'    invoke-super {p0, p1}, Landroid/app/NativeActivity;->onCreate(')
+s=s[:i]+'    invoke-static {p0}, '+T+'start(Landroid/app/Activity;)V\n\n'+s[i:]
+open(f,'w').write(s)
+P
+apktool b -o rebuilt.apk s >/dev/null 2>&1; unzip -qo rebuilt.apk classes.dex
+python3 "$here/patch.py" "$in" u.apk stick.bin hooks.bin classes.dex classes2.dex libhalo3tuning.so
+apksigner sign --ks "$ks" --ks-pass env:KEYSTORE_PASS --v1-signing-enabled false --v4-signing-enabled false --min-sdk-version 28 --out "$out" u.apk
