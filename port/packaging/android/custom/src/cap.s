@@ -111,3 +111,154 @@ hook_simple:
  mov w10, #16
 1: ldp x29, x30, [sp], #64
  ret
+ // In place of `fadd s0, s9, s0`, the last step of a player's running speed, just before the function returns. x19: the unit.
+.globl hook_speed
+.hidden hook_speed
+hook_speed:
+ stp x29, x30, [sp, #-16]!
+ mov x29, sp
+ fadd s0, s9, s0
+ mov x0, x19
+ bl sprint_scale
+ ldp x29, x30, [sp], #16
+ ret
+ // In place of `fcvtzs w20, s0`, the wait of a starting sound in ms: only callee-saved registers are live. x20: its tag index.
+.globl hook_delay
+.hidden hook_delay
+hook_delay:
+ stp x29, x30, [sp, #-16]!
+ mov x29, sp
+ mov w0, w20
+ bl sound_delay
+ mov w20, w0
+ ldp x29, x30, [sp], #16
+ ret
+ // In place of `str wzr, [x25, #0x1f8]`: the vertical part of a character's stick input is cleared. x25: the unit. Floating
+ // point registers are in use, so they are left alone. Keeps whether this player sprints (above 0.9: 1) or aims (below -0.9: 2).
+.globl hook_clear
+.hidden hook_clear
+hook_clear:
+ ldr w10, [x25, #0x17c]
+ cmn w10, #1
+ b.eq 1f
+ ldr w9, [x25, #0x1f8]
+ mov w11, #0x6666
+ movk w11, #0x3f66, lsl #16
+ and w12, w9, #0x7fffffff
+ cmp w12, w11
+ cset w12, gt
+ lsr w9, w9, #31
+ lsl w9, w12, w9
+ adrp x11, g_sprints
+ add x11, x11, :lo12:g_sprints
+ and w10, w10, #15
+ strb w9, [x11, w10, uxtw]
+1: str wzr, [x25, #0x1f8]
+ ret
+ // The gun's bob. In place of `blr x8` (0xa064a4), which lays it on: x28 is the player's first-person state, x1, x2, x5 and w6
+ // are 0. And in place of `fmul s0, s0, s1` (0xa09bbc), its rate: w25 is the local player; x0 to x3 and x8 are live.
+.globl hook_bob
+.hidden hook_bob
+hook_bob:
+ tbz x30, #3, 1f
+ mov x1, x28
+ mov x2, x8
+ b bob
+1: adrp x16, g_pace
+ add x16, x16, :lo12:g_pace
+ and w17, w25, #3
+ fmul s0, s0, s1
+ ldr s1, [x16, w17, uxtw #2]
+ fmul s0, s0, s1
+ ret
+ // ---- from more.s ----
+ // In place of `bl` (0xa06370), which works out the pose of a gun's animation: x0 what plays it, w3 joints, x4 where they go; x28
+ // as above.
+.globl hook_settle
+.hidden hook_settle
+hook_settle:
+ mov x1, x28
+ mov w2, w3
+ mov x3, x4
+ b settle
+ // In place of `ldrb w8, [x28]` (0xa068d8), when all is laid on and before the pose is blended with the one that is kept from
+ // before a change of animation (kept as it was shown, so with this in it): x28 as above, x24 the gun's slot, x21 the joints.
+.globl hook_pose
+.hidden hook_pose
+hook_pose:
+ stp x29, x30, [sp, #-16]!
+ mov x29, sp
+ mov x0, x28
+ mov x1, x24
+ mov x2, x21
+ bl finish_pose
+ ldp x29, x30, [sp], #16
+ ldrb w8, [x28]
+ ret
+ // In place of `str w8, [x19]` (0x9f2ee8), the scale (1) of the place where a piece of the heads-up display goes: w20 the place, 4
+ // is the reticle; w22 the local player; x9 is live.
+.globl hook_reticle
+.hidden hook_reticle
+hook_reticle:
+ cmp w20, #4
+ b.ne 1f
+ cmp w22, #3
+ b.hi 1f
+ adrp x16, g_reticle
+ add x16, x16, :lo12:g_reticle
+ ldr w8, [x16, w22, uxtw #2]
+1: str w8, [x19]
+ ret
+ // In place of `fadd s10, s10, s0` (0xae2f48), a shot's recoil: w26 the local player who sees through the shooter's eyes; w0 and
+ // d2 (0) are arguments of the call that follows.
+.globl hook_shot
+.hidden hook_shot
+hook_shot:
+ stp x29, x30, [sp, #-16]!
+ mov x29, sp
+ fadd s0, s10, s0
+ mov w0, w26
+ bl shot
+ fmov s10, s0
+ mov w0, w26
+ movi d2, #0
+ ldp x29, x30, [sp], #16
+ ret
+ // In place of `fadd s0, s0, s2` (0xae86e0), the least a bullet strays; s1 is the most, and x0 to x5 are arguments too, of the
+ // call that follows. The caller keeps the weapon at sp + 0xf8.
+.globl hook_spread
+.hidden hook_spread
+hook_spread:
+ ldr x16, [sp, #0xf8]
+ stp x29, x30, [sp, #-80]!
+ mov x29, sp
+ stp x0, x1, [sp, #16]
+ stp x2, x3, [sp, #32]
+ stp x4, x5, [sp, #48]
+ fadd s0, s0, s2
+ stp s0, s1, [sp, #64]
+ mov x0, x16
+ bl spread
+ fmov s2, s0
+ ldp s0, s1, [sp, #64]
+ fmul s0, s0, s2
+ fmul s1, s1, s2
+ ldp x0, x1, [sp, #16]
+ ldp x2, x3, [sp, #32]
+ ldp x4, x5, [sp, #48]
+ ldp x29, x30, [sp], #80
+ ret
+ // In place of `mov w20, w0` (0xae8c6c): w0 is the bullet that was just made, x9 the weapon it came from; x8 and x9 are live.
+.globl hook_born
+.hidden hook_born
+hook_born:
+ stp x29, x30, [sp, #-32]!
+ mov x29, sp
+ stp x8, x9, [sp, #16]
+ mov w20, w0
+ mov x1, x9
+ bl born
+ mov w0, w20
+ ldp x8, x9, [sp, #16]
+ ldp x29, x30, [sp], #32
+ ret

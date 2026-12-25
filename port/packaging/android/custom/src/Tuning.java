@@ -6,9 +6,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
@@ -17,18 +20,19 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil;
     private static Switch intro;
     private static File file;
 
-    static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash);
+    static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
+    static native boolean back();
 
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
     private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
     static native boolean leaving();
     private static File file(Context c) { return new File(c.getFilesDir(), "tuning.properties"); }
     // Kept as a percentage, 100 to 1000; steps between whole multiples come from earlier builds.
-    private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 200, 100, 1000) + 50) / 100 * 100)); }
+    private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 500, 100, 1000) + 50) / 100 * 100)); }
     // 0 off, 1 on. Earlier builds kept a delay in ticks: 3 was off, 4 to 12 on.
     private static int tap(Properties p) { int t = value(p, "tap", 1, 0, 12); return t == 0 || t == 3 ? 0 : 1; }
     // 0 original, 1 realistic. Earlier builds had a wider 2.
@@ -37,6 +41,11 @@ public final class Tuning {
         Properties p = new Properties();
         try (InputStream in = new FileInputStream(f)) { p.load(in); }
         catch (IOException | IllegalArgumentException e) { p.clear(); }
+        // Files from before the defaults went up to 5x hold every setting, chosen or not: the old defaults count as not.
+        if (p.getProperty("version") == null) {
+            if ("200".equals(p.getProperty("guns"))) p.remove("guns");
+            if ("1".equals(p.getProperty("distance"))) p.remove("distance");
+        }
         return p;
     }
     private static int value(Properties p, String key, int fallback, int low, int high) {
@@ -85,7 +94,8 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p));
+            int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
+                    value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
             if (result == 0 || result == 4) watch(a);
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
@@ -121,13 +131,19 @@ public final class Tuning {
         right = row(a, form, "Right stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "right", 5, 0, MAX_DEAD_ZONE));
         fov = row(a, form, "Field of view (70\u00b0 is standard)", MIN_FOV, MAX_FOV, "\u00b0", value(p, "fov", 70, MIN_FOV, MAX_FOV));
         weapon = spinner(a, form, "Weapon size on screen",
-                new String[] {"Shrinks with wider FOV", "Same as standard"}, value(p, "weapon", 1, 0, 1));
+                new String[] {"Scales with FOV", "Same as standard"}, value(p, "weapon", 1, 0, 1));
         String[] volumes = new String[10];
         for (int i = 0; i < volumes.length; i++) volumes[i] = (i + 1) + "x";
-        guns = spinner(a, form, "Louder guns (yours only, 1x is standard)", volumes, guns(p) / 100 - 1);
+        guns = spinner(a, form, "Louder guns (1x is standard)", volumes, guns(p) / 100 - 1);
+        String[] distances = new String[11];
+        for (int i = 0; i < distances.length; i++) distances[i] = i == 0 ? "Off (original sound)" : i + "x";
+        distance = spinner(a, form, "Distant gun effect (starts at 15 m)", distances, value(p, "distance", 5, 0, 10));
         tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
         aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
+        sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
+        sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
+        recoil = spinner(a, form, "Recoil", new String[] {"Off (standard)", "On (your aim climbs)"}, value(p, "recoil", 1, 0, 1));
         TextView note = new TextView(a);
         note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Graphics, and Audio & Network.");
         note.setTextSize(14);
@@ -142,6 +158,40 @@ public final class Tuning {
         intro.setChecked(value(load(own(a)), "skipintro", 0, 0, 1) == 1);
         form.addView(intro);
     }
+    /** Android's own Back, over the game: true when the main menu takes it. */
+    public static boolean pressed() {
+        try { return back(); } catch (Throwable t) { return false; }
+    }
+    private static final int MARK = 0x7f020001, NAVY = 0xff0b121a; // the ring the app starts with, and what is behind it
+    private static final long SPLASH = 2000;
+    private static View splash;
+    private static long since;
+    private static void splash(Activity a) {
+        if (splash != null && splash.getContext() == a) return;
+        FrameLayout cover = new FrameLayout(a);
+        cover.setBackgroundColor(NAVY);
+        cover.setClickable(true);
+        ImageView mark = new ImageView(a);
+        mark.setImageResource(MARK);
+        int size = (int)(219 * a.getResources().getDisplayMetrics().density); // as large as Android has just shown it
+        cover.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        ((ViewGroup)a.getWindow().getDecorView()).addView(cover, new ViewGroup.LayoutParams(-1, -1));
+        splash = cover;
+        since = SystemClock.uptimeMillis();
+    }
+    private static void uncover(View content) {
+        if (splash != null && splash.getParent() != null) ((ViewGroup)splash.getParent()).removeView(splash);
+        splash = null;
+        content.setVisibility(View.VISIBLE);
+    }
+    /** In place of the launcher's startActivity for the game: not before the splash has been up for two seconds. */
+    public static void launch(final Activity a, final Intent game) {
+        long wait = splash == null ? 0 : since + SPLASH - SystemClock.uptimeMillis();
+        if (wait <= 0) { a.startActivity(game); return; }
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() { if (!a.isFinishing() && !a.isDestroyed()) a.startActivity(game); }
+        }, wait);
+    }
     /** Called as the launcher opens. When it is only passing through on the way to the game, it stays out of sight; it shows
      *  itself if the game has not covered it after a moment: shaders to prepare, files missing, an error. */
     public static void boot(Activity a) {
@@ -150,10 +200,12 @@ public final class Tuning {
             Intent i = a.getIntent();
             boolean setup = i != null && "io.github.summers_aaron.halo3.SETUP".equals(i.getAction());
             boolean hide = !setup && a.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean("auto", false);
-            content.setVisibility(hide ? View.INVISIBLE : View.VISIBLE);
-            if (hide) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-                @Override public void run() { content.setVisibility(View.VISIBLE); }
-            }, 3000);
+            if (!hide) { uncover(content); return; }
+            content.setVisibility(View.INVISIBLE);
+            splash(a);
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() { uncover(content); }
+            }, SPLASH + 3000);
         } catch (RuntimeException e) { Log.w("Halo3Tuning", "Launcher shown", e); }
     }
     private static Spinner row(Activity a, LinearLayout form, String title, int low, int high, String unit, int now) {
@@ -191,6 +243,11 @@ public final class Tuning {
         p.setProperty("tap", "" + tap.getSelectedItemPosition());
         p.setProperty("aim", "" + aim.getSelectedItemPosition());
         p.setProperty("flash", "" + flash.getSelectedItemPosition());
+        p.setProperty("sprint", "" + sprint.getSelectedItemPosition());
+        p.setProperty("distance", "" + distance.getSelectedItemPosition());
+        p.setProperty("sights", "" + sights.getSelectedItemPosition());
+        p.setProperty("version", "2");
+        p.setProperty("recoil", "" + recoil.getSelectedItemPosition());
         store(p, file);
         if (intro == null) return;
         Properties mine = new Properties();

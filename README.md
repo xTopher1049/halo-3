@@ -1,3 +1,55 @@
+# Halo3 - Topher's Mod
+
+A mod of the [Halo 3 PC Port](https://github.com/summers-aaron/halo-3) for **Android and controllers**. It adds aiming down sights, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
+
+It is built on the official Android v0.13.5 app, and installs next to it. The Linux and Windows versions are not modded. No game files are included: you need your own Halo 3 disc, as with the original.
+
+This is an unofficial fan project. All credit for the port itself goes to the original project.
+
+## What the mod adds
+
+### Aiming down sights
+- **Hold LT to aim.** All ten guns without a scope come up to your eye, with the sights on the crosshair.
+- **Zoom:** 1.7x for pistols and 2x for the other guns without a scope.
+- **While aiming:** you walk 50% slower, the gun is held steadier, the reticle shrinks and the edges of the screen blur.
+- **Truer shots:** 30% less spread and 30% more range with guns that have no scope.
+- **Scoped guns** use LT too. On the Sniper Rifle and Beam Rifle, a light pull gives 5x and a full pull 10x. On triggers that are only on or off, click the right stick to switch.
+- **Moved buttons:** right stick click is the helmet's 2x zoom, and grenades are on LB. Dual wielding is off while this setting is on.
+- **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
+
+### Movement and controls
+- **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view moves with each step, and footsteps get louder.
+- **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
+- **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
+- **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
+
+### Graphics
+- **Field of view:** 60 to 120.
+- **Weapon size:** the same at any field of view, or scaled with it.
+- **Realistic flashlight:** tap for a warm 3700 K helmet light, hold for a spotlight on the Assault Rifle or Shotgun. The spotlight dims in bright places.
+
+### Sound
+- **Louder guns:** 1x to 10x for everyone's guns, and for your reloading and handling. Your own are 40% louder than other people's.
+- **Distant gun effect:** other people's gunfire gets duller and echoes with distance, starting at 15 m.
+- **Spiker:** 30% louder.
+
+### Menus and launcher
+- Exit Game in the main menu, and "Really exit?" on B or Back.
+- Yes is highlighted first for End Game and Save and Quit.
+- Settings pages show 10 rows instead of 7.
+- Skip the intro videos, or go straight into the game past the launcher.
+
+### Playing together
+Everyone should run this same version and use the same Aim Style.
+
+## Building the mod
+
+The source and the steps are in [`port/packaging/android/custom`](port/packaging/android/custom/README.md). You need the official v0.13.5 APK and a signing key of your own.
+
+---
+
+*The rest of this page is from the original project. Its downloads are the original game, without the mod.*
+
 # Halo 3 PC Port
 
 Native 64-bit port of **Halo 3** for Linux, Windows, and Android, compiled directly from C++ game source with a clean-room Xbox 360 SDK replacement, load-time retail `.map` conversion, and a Vulkan 1.3 renderer.

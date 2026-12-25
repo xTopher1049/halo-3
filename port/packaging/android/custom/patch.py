@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so (0.13.5 only; run by build.sh)"""
+"""patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt (0.13.5 only; run by build.sh)"""
 import sys,struct,zipfile,zlib,hashlib
-src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper=[open(x,'rb').read() for x in sys.argv[3:8]]
+src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
 def patch_so(b):
@@ -11,7 +11,7 @@ def patch_so(b):
     def put(va,x): struct.pack_into('<I',b,va-T,x)
     # 1. stick scaling
     assert w(0x9b81ec)==0x79c023e9 and len(stick)<=0x1f0
-    assert len(stick)==0x78 and len(hooks)==0xfc
+    assert len(stick)==0x78 and len(hooks)==0x174
     body=stick+hooks
     b[0x9b81ec-T:0x9b83dc-T]=body+b'\x1f\x20\x03\xd5'*((0x1f0-len(body))//4)
     for i,(f,first) in enumerate(((0x1176740,0xf81f0ff2),(0x1176818,0xa9b97bfd),(0x1179160,0xa9ba7bfd))):
@@ -22,9 +22,30 @@ def patch_so(b):
                       (0x93f348,0xb9400353,168),
                       (0xfefa38,0xb95982a8,196),
                       # a light about to go into a view's list of simple lights
-                      (0xd3b130,0xb990466a,224)):
+                      (0xd3b130,0xb990466a,224),
+                      # a player's running speed
+                      (0xb4e304,0x1e202920,252),
+                      # a starting sound's wait for the speed of sound
+                      (0xe6b2e8,0x1e380014,280),
+                      # a character's vertical stick input, cleared before its speed is worked out
+                      (0xb51480,0xb901fb3f,308),
+                      # the gun's bob while its owner moves: strength and rate
+                      (0xa064a4,0xd63f0100,336),(0xa09bbc,0x1e210800,336)):
         assert w(va)==old,(hex(va),hex(w(va)))
         put(va,0x94000000|((0x9b8264+at-va)>>2&0x3ffffff))
+    # the later ones (more.s), in the place of a function that nothing calls, branches into or points to
+    cave,size=0x7be95c,0x2ac
+    assert hashlib.sha256(b[cave-T:cave-T+size]).hexdigest()=='d6754cda9d3c39272a488cae4689d12c05b320612445e896a582077a173c1276' and len(more)<=size
+    b[cave-T:cave-T+size]=more+b'\0'*(size-len(more))
+    for va,old,name in ((0xa06370,0x97f7a74e,'settle'),(0xa068d8,0x39400388,'pose'), # a gun's pose: its animation, and once all is laid over it
+                        (0x9f2ee8,0xb9000268,'reticle'),(0xae2f48,0x1e20294a,'shot'), # the size of the reticle, and a shot's recoil
+                        (0xae86e0,0x1e222800,'spread'),(0xae8c6c,0x2a0003f4,'born'), # how far a bullet strays, and a bullet just made
+                        (0xad3bc0,0xbd411b44,'range'),(0xad9ff8,0x2d408742,'cone')): # how far it goes, and the spread of pellets
+        assert w(va)==old,(hex(va),hex(w(va)))
+        put(va,0x94000000|((MORE['more_'+name]-va)>>2&0x3ffffff))
+    assert w(0xa24c98)==0x79c04901; put(0xa24c98,0x14000000|((MORE['more_choice']-0xa24c98)>>2&0x3ffffff)) # where some dialogs start
+    # waits up to 100 ms were left out; now up to 20 (sound_delay leaves out the rest for anything but guns)
+    assert w(0xe6b678)==0x7101969f; put(0xe6b678,0x7100569f)
     # the main menu's last entry, for leaving, stays on (it switches off the one after it, which is off anyway)
     assert w(0xa37c94)==0x528020c2; put(0xa37c94,0x52803f42)
     # 2. first person and vehicle cameras read our values
@@ -66,7 +87,7 @@ def patch_xml(d,m,A=8):
 def manifest(x):
     if x==OLD: return NEW
     if x.startswith('.Halo3') or x in('.InstallResultActivity','.PrewarmService'): return OLD+x
-    if x=='Halo 3': return 'Halo 3 (custom)'
+    if x=='Halo 3': return "Halo3 - Topher's Mod"
     return x
 
 zi=zipfile.ZipFile(src); out=open(dst,'wb'); cd=b''; cnt=0

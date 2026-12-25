@@ -11,7 +11,7 @@ extern void *malloc(u64); extern void free(void*); extern int __android_log_writ
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, COUNT };
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
@@ -19,10 +19,14 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "right", "RIGHT STICK DEAD ZONE", "How far the right stick moves before the game responds. Raise it if your aim drifts. Press left or right to change it.", 0, 50, 1, 5 },
     { GRAPHICS, "fov", "Field of View", "Wider shows more to the sides. 70 is standard. First person and vehicles only. Applies now.", 60, 120, 1, 70 },
     { GRAPHICS, "weapon", "Weapon Size", "Standard keeps your weapon the same size at any field of view. Applies now.", 0, 1, 1, 1 },
-    { AUDIO, "guns", "Louder Guns", "Makes only the guns you fire louder, vehicle guns included. 1x is standard. High settings sound grittier.", 100, 1000, 100, 200 },
+    { AUDIO, "guns", "Louder Guns", "Makes all guns louder, yours and everyone else's, and your reloading and handling. Yours stay 40% louder than theirs. 1x is standard. High settings sound grittier.", 100, 1000, 100, 500 },
     { CONTROLS, "tap", "IMPROVE AR SINGLE SHOT DELAY", "Makes it easier to fire one bullet at a time with the assault rifle. Off is standard.", 0, 1, 1, 1 },
     { CONTROLS, "aim", "AIM STYLE", "Halo CE turns, sticks to enemies and bends bullets toward them the way Halo CE does. When you play together, everyone must use the same style.", 0, 1, 1, 0 },
     { GRAPHICS, "flash", "Flashlight", "Realistic: tap for a soft helmet light on or off. Hold for the spotlight on your assault rifle or shotgun, on or off.", 0, 1, 1, 0 },
+    { CONTROLS, "sprint", "SPRINT", "Click the left stick while you run forward to sprint, and again to stop. Also ends when you let up, shoot, zoom, melee or throw. When you play together, everyone needs this version.", 0, 1, 1, 1 },
+    { AUDIO, "distance", "Distant Gun Effect", "How much distance changes the sound of other people's guns: duller and with a rolling echo. Starts at 15 m; higher builds faster. Off is the original game. Your own guns stay the same.", 0, 10, 1, 5 },
+    { CONTROLS, "sights", "AIM DOWN SIGHTS", "No dual wielding while this is on. Hold the left trigger to aim, all the way for a second zoom. Grenades move to the left bumper; change them with left on the d-pad. Everyone you play with needs this version.", 0, 1, 1, 1 },
+    { CONTROLS, "recoil", "RECOIL", "Your aim climbs with each shot, and you pull it back down. Not for guns with a scope.", 0, 1, 1, 1 },
 };
 static int g_value[COUNT];
 static char *g_base;
@@ -46,12 +50,13 @@ static void publish(void)
 static volatile int g_trying; /* rows whose value is not saved until it has worked, by bit */
 static void save(void)
 {
-    char text[256], tmp[520];
+    char text[384], tmp[520];
     text[0] = tmp[0] = 0;
     for (int i = 0; i < COUNT; i++) {
         put(text, sizeof text, k_rows[i].key); put(text, sizeof text, "=");
         put_int(text, sizeof text, g_trying >> i & 1 ? 0 : g_value[i]); put(text, sizeof text, "\n");
     }
+    put(text, sizeof text, "version=2\n"); /* Tuning.java: without it, what were the defaults once are taken for untouched */
     put(tmp, sizeof tmp, g_file); put(tmp, sizeof tmp, ".new");
     int fd = open(tmp, 01 | 0100 | 01000, 0600); /* O_WRONLY|O_CREAT|O_TRUNC */
     if (fd < 0) return;
@@ -61,8 +66,10 @@ static void save(void)
 }
 
 /* ---- gun sounds: tag indices by name, read from the current map file ---- */
-static u8 g_guns[0x10000 / 8], g_rifle[0x10000 / 8]; /* gun sounds; assault rifle weapons */
-static volatile int g_gun_count, g_boosted, g_left;
+static u8 g_guns[0x10000 / 8], g_shot[0x10000 / 8], g_rifle[0x10000 / 8], g_spiker[0x10000 / 8]; /* gun sounds; those that are shots whatever their class; assault rifle weapons; the Spiker's sounds */
+static u8 g_other[0x10000]; /* sounds that go with guns: */
+enum { FOLEY = 1, CRACK };
+static volatile int g_gun_count;
 static volatile int g_own[4][5]; /* each local player's unit and the weapons it carries */
 static u32 g_scanned;
 static u8 g_lock;
@@ -95,6 +102,13 @@ static int is_gun_name(const char *s, const char *end)
         return !has(s, end, "damage_effects") && !has(s, end, "expl") &&
             (has(s, end, "fire") || has(s, end, "gun") || has(s, end, "cannon") || has(s, end, "turret"));
     return 0;
+}
+/* The clatter of a gun, and a bullet going by, by their names. */
+static int other_name(const char *s, const char *end)
+{
+    if (!starts(s, end, "sound\\weapons\\")) return 0;
+    if (has(s, end, "eject") || has(s, end, "chain_spin")) return FOLEY;
+    return has(s, end, "\\bullet_flyby") ? CRACK : 0;
 }
 static int is_rifle_name(const char *s, const char *end)
 {
@@ -141,9 +155,12 @@ static void scan_map(void)
     int found = 0, state = 0;
     for (int i = 0; i < 32; i++) name[i] = g_base[0x142ab04 + i];
     name[32] = 0;
-    g_gun_count = g_boosted = g_left = 0;
+    g_gun_count = 0;
+    memset(g_other, 0, sizeof g_other);
     memset(g_guns, 0, sizeof g_guns);
+    memset(g_shot, 0, sizeof g_shot);
     memset(g_rifle, 0, sizeof g_rifle);
+    memset(g_spiker, 0, sizeof g_spiker);
     char *head = malloc(0x500), *names = 0; u32 *index = 0;
     int fd = -1;
     if (head && (fd = open_map(head)) >= 0) {
@@ -159,6 +176,9 @@ static void scan_map(void)
                     if (at >= size) continue;
                     const char *e = names + at; while (e < names + size && *e) e++;
                     if (is_gun_name(names + at, e)) { g_guns[i >> 3] |= (u8)(1 << (i & 7)); found++; }
+                    if (has(names + at, e, "_person_fire")) g_shot[i >> 3] |= (u8)(1 << (i & 7));
+                    g_other[i] = (u8)other_name(names + at, e);
+                    if (starts(names + at, e, "sound\\weapons\\spike_rifle\\")) g_spiker[i >> 3] |= (u8)(1 << (i & 7));
                     if (is_rifle_name(names + at, e)) g_rifle[i >> 3] |= (u8)(1 << (i & 7));
                 }
             }
@@ -199,11 +219,27 @@ static const char *tag_get(u32 tag)
     const u32 at = instances ? *(const u32 *)(instances + (u64)tag * 8 + 4) : 0;
     return at ? tag_memory(at) : 0;
 }
+/* Sound classes that come with a gun but are no shots: ready, reload, empty, overheat, idle, melee, animation, things dropped,
+ * sword hits, zoom. */
+static int is_handling(int class_) { return (class_ >= 5 && class_ <= 14 && class_ != 8) || class_ == 42 || class_ == 50; }
 static int is_gun_sound(u32 tag)
 {
-    if (__atomic_load_n(&g_gun_count, __ATOMIC_ACQUIRE)) return g_guns[tag >> 3] >> (tag & 7) & 1;
     const char *sound = tag_get(tag);
+    if (__atomic_load_n(&g_gun_count, __ATOMIC_ACQUIRE))
+        return (g_guns[tag >> 3] >> (tag & 7) & 1) && g_other[tag] != FOLEY && (g_shot[tag >> 3] >> (tag & 7) & 1 || !sound || !is_handling((u8)sound[2]));
     return sound && (sound[2] == 4 || sound[2] == 15); /* sound classes weapon_fire, weapon_fire_lod */
+}
+/* The player's own handling of a gun follows Louder Guns too, or it is lost next to the shots: as recorded, a reload is only some
+ * 3 dB below a shot. But a shot turned up is held at full scale, where a click turned up as far would only get harsh, so it
+ * stops at 10 dB, a little over 3x. */
+#define HANDLING 10.0f
+static int is_handled(u32 tag)
+{
+    const char *sound = tag_get(tag);
+    if (!sound) return 0;
+    if (!__atomic_load_n(&g_gun_count, __ATOMIC_ACQUIRE)) return is_handling((u8)sound[2]) && sound[2] < 13; /* the others are not only guns' */
+    if (!(g_guns[tag >> 3] >> (tag & 7) & 1)) return 0;
+    return !is_gun_sound(tag) && (g_other[tag] == FOLEY || is_handling((u8)sound[2]));
 }
 /* The kill type of a weapon's first barrel, which tells the weapons apart (16 assault rifle); -1 without one. */
 static int barrel_type(const char *weapon)
@@ -217,6 +253,7 @@ static int is_rifle(u32 tag)
     return barrel_type(tag_get(tag)) == 16;
 }
 /* ---- hooks ---- */
+static float root(float x) { __asm__("fsqrt %s0, %s1" : "=w"(x) : "w"(x)); return x; }
 #define ORIG(n) (g_base + 0x9b8264 + 28 * (n) + 20)
 /* Whether a playing gun sound is a local player's own. The game plays those "in the head" (mode 0 in the high half of +0x23)
  * rather than at a place in the world, or, for some loops, at a place relative to the listener (+0x20 bit 0). A few sounds
@@ -241,34 +278,377 @@ static int own_sound(const char *sound)
     for (int i = 0; object != -1 && object != 0 && i < 20; i++) if (g_own[i / 5][i % 5] == object) return 1;
     return object == -1 && at_listener(sound);
 }
+/* How far a sound's place is from the player's ears, in 3.05 m units; -1 when it has none. */
+static float sound_distance(const char *sound)
+{
+    const char *listeners = *(const char *const *)(g_base + 0x2395e90);
+    const int index = *(const signed char *)(sound + 0xbd);
+    if (!listeners || index < 0 || index > 3 || sound[0x22] || (*(const unsigned short *)(sound + 0x20) & 3)) return -1.0f;
+    const char *l = listeners + 0xac + 0x50 * index;
+    if (!l[0xa]) return -1.0f;
+    const float *p = (const float *)(sound + 0x2c), *q = (const float *)(l + 0x34);
+    const float x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2], squared = x * x + y * y + z * z;
+    return squared < 1e8f ? root(squared) : -1.0f;
+}
+/* ---- how a shot sounds from afar ----
+ * The game has two recordings of most guns, near and far, works out for each playing sound how much distance and walls take
+ * off, delays it by the speed of sound, and sends it to the speakers and to the reverb of the room the listener is in. What
+ * follows builds on that. On the game's side, `boosted` notes for every playing gun how far away it is; on the mixer's side,
+ * `shape_voice` gets each voice's 256 samples just before they go out and gives them their loudness, tone, width and echo.
+ * The player's own guns are left as recorded, but for Louder Guns. */
+static float log_2(float x) { union { float f; u32 u; } v = { x }; const float e = (float)((int)(v.u >> 23) - 127); v.u = (v.u & 0x7fffff) | 0x3f800000; return e + (2.0f - v.f / 3.0f) * v.f - 5.0f / 3.0f; }
+static float exp_2(float x)
+{
+    union { float f; u32 u; } v;
+    x = x < -30.0f ? -30.0f : x > 30.0f ? 30.0f : x;
+    const int whole = (int)(x + 64.0f) - 64;
+    const float t = x - (float)whole;
+    v.u = (u32)(whole + 127) << 23;
+    return v.f * (1.0f + t * (0.6956f + t * (0.2262f + t * 0.0782f)));
+}
+static float clamp(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
+#define METERS 3.048f
+#define POINTS 7
+static const float k_far[POINTS] = { 3.0f, 10.0f, 30.0f, 60.0f, 100.0f, 200.0f, 300.0f };
+static const float k_tone[POINTS] = { 20000.0f, 13000.0f, 7500.0f, 4700.0f, 3000.0f, 1500.0f, 900.0f }; /* highs above this go */
+static const float k_punch[POINTS] = { 0.0f, 0.15f, 0.45f, 0.6f, 0.7f, 0.8f, 0.8f }; /* what is added around 170 Hz */
+static const float k_echo[POINTS] = { 0.0f, 0.15f, 0.45f, 0.8f, 1.15f, 1.5f, 1.7f }; /* reverb for each part of direct sound */
+static const float k_near[POINTS] = { 1.0f, 1.0f, 0.85f, 0.6f, 0.4f, 0.3f, 0.3f };  /* of the near recording */
+static const float k_away[POINTS] = { 0.0f, 0.15f, 0.55f, 0.85f, 1.0f, 1.0f, 1.0f }; /* of the far one */
+static const float k_clatter[POINTS] = { 1.0f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+static float along(const float *k, float meters) /* between the points, even in octaves */
+{
+    if (meters <= k_far[0]) return k[0];
+    for (int i = 1; i < POINTS; i++) if (meters < k_far[i]) {
+        const float t = log_2(meters / k_far[i - 1]) / log_2(k_far[i] / k_far[i - 1]);
+        return k[i - 1] + (k[i] - k[i - 1]) * clamp(t, 0.0f, 1.0f);
+    }
+    return k[POINTS - 1];
+}
+/* How far away a gun is taken to be for its tone, body and echo. Up to CLEAN it is as recorded. From there on the effect
+ * grows, at 1x to that of the real distance at 150 m; the setting has it grow faster, but never start any closer. */
+#define CLEAN 15.0f
+static float effective(float meters, int strength)
+{
+    if (meters <= CLEAN) return k_far[0];
+    const float to = k_far[0] * exp_2((1.7f + 0.26f * (float)(strength - 1)) * log_2(meters / CLEAN));
+    return to < 300.0f ? to : 300.0f;
+}
+/* Loudness by distance: 2.2 dB down for each doubling from 3 m on, so most of the drop comes early and the rest has a long tail. */
+static float falloff(float meters) { return meters <= 3.0f ? 1.0f : exp_2(-0.3654f * log_2(meters / 3.0f)); }
+#define FAR_RANGE 110.0f /* 335 m; 70 on the disc */
+static volatile int g_classes = -1; /* the sound classes tag */
+/* What the game itself takes off for distance: its curve, from the sound's own numbers or its class's. 0: out of range. */
+static float game_falloff(const char *sound_tag, float d, float *range)
+{
+    const char *gestalt = *(const char *const *)(g_base + 0x2395e40), *classes = g_classes < 0 ? 0 : tag_get((u32)g_classes);
+    const int index = *(const short *)(sound_tag + 0xc), kind = (u8)sound_tag[2];
+    *range = FAR_RANGE;
+    if (!gestalt || !classes || index < 0 || kind >= *(const int *)classes || !*(const u32 *)(gestalt + 0x10) || !*(const u32 *)(classes + 4)) return -1.0f;
+    const float *own = (const float *)(tag_memory(*(const u32 *)(gestalt + 0x10)) + 0x44 * index);
+    const float *class_ = (const float *)(tag_memory(*(const u32 *)(classes + 4)) + 0x98 * kind + 0x34);
+    float v[4]; /* silence, attack, minimum, maximum */
+    for (int i = 0; i < 4; i++) v[i] = *(const u32 *)own >> i & 1 ? class_[i] : own[1 + i];
+    float low = v[2], high = v[3], x = d;
+    *range = high;
+    if (d < v[1]) { low = v[3] - v[1]; high = v[3] - v[0]; x = v[3] - d; } /* fading in */
+    if (!(high > low)) return -1.0f;
+    low = low > 0.0001f ? low : 0.0001f;
+    return x <= low ? 1.0f : x >= high ? 0.0f : low / x * (high - x) / (high - low);
+}
+/* A sprinter's footsteps are 20% louder, for everybody who hears them. The player's own name the character that makes them; any
+ * other step is only a place in the world, so there it is one within 2.7 m of where a sprinting player was just now (kept by
+ * sprint_scale). That is settled when the step is first heard, and holds until it has died away. */
+#define STEPS 1.5836f /* dB */
+static struct { volatile float at[3]; volatile double when; } g_runner[16];
+static struct { const char *volatile hands; volatile float more, low; volatile int pistol; } g_bob[4];
+static double now(void);
+static float step_db(const char *sound, u32 tag)
+{
+    static struct { u32 play; float db; } heard[64];
+    static u32 next;
+    const char *t = tag_get(tag);
+    if (!t || t[2] != 18) return 0.0f; /* class unit_footsteps */
+    const u32 play = ((u32)(u64)sound ^ (u32)*(const unsigned short *)sound << 16 ^ tag * 2654435761u) | 1u;
+    for (int i = 0; i < 64; i++) if (heard[i].play == play) return heard[i].db;
+    int fast = 0;
+    if (!(*(const u8 *)(sound + 0x23) >> 4)) {
+        const int object = *(const int *)(sound + 0x10);
+        for (int i = 0; i < 4; i++) if (g_bob[i].low > 0.25f && (object == -1 || object == g_own[i][0])) fast = 1;
+    } else if (g_value[SPRINT]) {
+        const float *p = (const float *)(sound + 0x2c);
+        const double time = now();
+        for (int i = 0; i < 16; i++) {
+            const float x = p[0] - g_runner[i].at[0], y = p[1] - g_runner[i].at[1], z = p[2] - g_runner[i].at[2];
+            if (time - g_runner[i].when < 0.25 && x * x + y * y + z * z < 0.81f) fast = 1;
+        }
+    }
+    const u32 k = next++ & 63;
+    heard[k].db = fast ? STEPS : 0.0f; heard[k].play = play;
+    return heard[k].db;
+}
+/* The Spiker is 2 to 7 dB below the other guns on the disc: 30% more for its shots and its handling, not for what its spikes
+ * hit. The player's own is held at full scale when turned up, which takes part of that back, so it is driven harder. */
+#define SPIKER 1.3f
+static float spiker_db(u32 tag)
+{
+    static const float more[4] = { 2.279f, 2.6f, 3.4f, 4.0f };
+    const char *sound = tag_get(tag);
+    if (!sound || !(g_spiker[tag >> 3] >> (tag & 7) & 1) || !((sound[2] >= 4 && sound[2] <= 12) || sound[2] == 15)) return 0.0f;
+    const int times = g_value[GUNS] / 100;
+    return sound[2] != 4 && sound[2] != 15 ? more[0] : more[times < 1 ? 0 : times > 4 ? 3 : times - 1];
+}
+enum { NOT_GUN, MINE, NEAR, FAR, CLATTER };
+static struct source { volatile int kind; volatile u32 play; volatile float meters, level; } g_sources[256];
+/* Notes what a playing sound is, under the number of the mixer's voice that plays it. */
+static void note(const char *sound, int kind, float meters, float level)
+{
+    const char *channels = *(const char *const *)(g_base + 0x2395e80);
+    const int channel = *(const short *)(sound + 0xc4);
+    const int voice = channels && channel >= 0 && channel < 1024 ? *(const short *)(channels + 0x30 * channel + 0xc) : -1;
+    if (voice < 0 || voice >= 256) return;
+    struct source *const s = &g_sources[voice];
+    const u32 play = (u32)(u64)sound ^ (u32)*(const unsigned short *)sound << 16 ^ *(const u32 *)(sound + 0xc) * 2654435761u;
+    if (play != s->play) __atomic_store_n(&s->kind, NOT_GUN, __ATOMIC_SEQ_CST); /* while the rest changes */
+    s->meters = meters; s->level = level; s->play = play;
+    __atomic_store_n(&s->kind, kind, __ATOMIC_RELEASE);
+}
+/* 40% less than the player's own, and the difference between a sound at a place, which is louder by 3 dB at the ears, and one
+ * that is played on both sides alike. */
+#define THEIRS (0.70710678f / 1.4f)
 __attribute__((visibility("hidden"))) float boosted(const char *sound, float decibels)
 {
-    const int v = g_value[GUNS];
-    if (v == 100) return decibels;
     ensure_scanned();
     const u32 tag = *(const unsigned short *)(sound + 0xc);
-    if (!is_gun_sound(tag)) return decibels;
-    if (!own_sound(sound)) { __atomic_fetch_add(&g_left, 1, __ATOMIC_RELAXED); return decibels; }
-    __atomic_fetch_add(&g_boosted, 1, __ATOMIC_RELAXED);
-    return decibels + k_db[v / 100 - 1];
+    const int v = g_value[GUNS], other = g_other[tag], gun = is_gun_sound(tag);
+    const float spiker = spiker_db(tag);
+    if (own_sound(sound) && is_handled(tag)) { const float up = k_db[v / 100 - 1]; note(sound, MINE, 0.0f, 1.0f); return decibels + spiker + (up < HANDLING ? up : HANDLING); }
+    if (!gun && !other) { note(sound, NOT_GUN, 0.0f, 1.0f); return decibels + spiker + step_db(sound, tag); }
+    if (other == CRACK || !g_value[DISTANT]) { note(sound, gun && other != CRACK ? MINE : NOT_GUN, 0.0f, 1.0f); return gun && other != CRACK ? decibels + spiker + k_db[v / 100 - 1] : decibels + spiker; }
+    if (own_sound(sound)) { note(sound, MINE, 0.0f, 1.0f); return gun ? decibels + spiker + k_db[v / 100 - 1] : decibels; }
+    const char *t = tag_get(tag);
+    const int kind = other == FOLEY ? CLATTER : t && t[2] == 15 ? FAR : t && t[2] == 4 ? NEAR : NOT_GUN;
+    const float d = sound_distance(sound);
+    if (kind == NOT_GUN || !t) { note(sound, NOT_GUN, 0.0f, 1.0f); return decibels + spiker; }
+    const float meters = d < 0.0f ? 15.0f : d * METERS;
+    float range, level = THEIRS, game = d < 0.0f ? -1.0f : game_falloff(t, d, &range);
+    if (game >= 0.0f) level *= falloff(meters) * clamp((range - d) / (0.15f * range), 0.0f, 1.0f) / (game > 0.004f ? game : 0.004f);
+    level *= kind == CLATTER ? along(k_clatter, meters) : along(kind == FAR ? k_away : k_near, effective(meters, 1));
+    if (kind == FAR) level *= 2.0f; /* these are 9 to 15 dB down on the disc, for a much slower falloff */
+    note(sound, kind, meters, (level < 2.5f ? level : 2.5f) * (spiker > 0.0f ? SPIKER : 1.0f)); /* the far recording fades in where the game all but mutes it */
+    return kind == CLATTER ? decibels : decibels + k_db[v / 100 - 1];
 }
 /* The game's master limiter holds the whole mix at -1 dBFS and starts at -6, so a gun already at full level comes out the
  * same however far it is turned up: the limiter takes the gain straight back. What makes it louder is more body under the
- * same peak. No other single sound passes 0 dB, so a voice above that is one of the player's guns: bend its samples into full scale. */
-__attribute__((visibility("hidden"))) void shape_voice(char *voice)
+ * same peak: its samples are bent into full scale. */
+static void bend(float *mix, int count)
 {
-    const float volume = *(const float *)(voice + 0x19f4), before = *(const float *)(voice + 0x19f8);
-    const int channels = *(const int *)(voice + 0x30);
-    float *mix = *(float **)(voice + 0x1988);
-    if (g_value[GUNS] == 100 || !(volume > 1.0f || before > 1.0f) || channels < 1 || channels > 8 || !mix) return;
-    for (int i = 0; i < 256 * channels; i++) {
+    for (int i = 0; i < count; i++) {
         const float x = mix[i], a = x < 0.0f ? -x : x;
+        if (a <= 0.5f) continue;
         float u = (a - 0.5f) * 2.0f; /* straight to half scale, then a tanh curve that levels off at full scale */
         u = u > 3.0f ? 3.0f : u;
         const float bent = 0.5f + 0.5f * (u * (27.0f + u * u) / (27.0f + 9.0f * u * u));
-        const float y = a > 0.5f ? bent : a;
-        mix[i] = x < 0.0f ? -y : y;
+        mix[i] = x < 0.0f ? -bent : bent;
     }
+}
+/* ---- on the mixer's thread ---- */
+enum { FRAMES = 256, SLOTS = 96 };
+struct passes { float a, b, c, d; };
+static struct slot { /* what a voice being worked on remembers from its last 256 samples */
+    int voice; u32 play, used; float gain, tone; struct passes low[2], punch[2];
+} g_slots[SLOTS];
+static u32 g_clock;
+static struct slot *slot_for(int voice, u32 play)
+{
+    struct slot *oldest = &g_slots[0];
+    g_clock++;
+    for (int i = 0; i < SLOTS; i++) {
+        struct slot *const s = &g_slots[i];
+        if (s->voice == voice + 1 && s->play == play) { s->used = g_clock; return s; }
+        if (s->used < oldest->used) oldest = s;
+    }
+    memset(oldest, 0, sizeof *oldest);
+    oldest->voice = voice + 1; oldest->play = play; oldest->used = g_clock; oldest->gain = -1.0f;
+    return oldest;
+}
+static float *bus(const char *send, int planes) /* where a send goes; 0 when there is nothing there */
+{
+    const char *to = *(const char *const *)send;
+    return to && *(const int *)(to + 0x30) >= planes ? *(float *const *)(to + 0x1988) : 0;
+}
+/* The levels a send carries this voice at, left and right. */
+static void send_levels(const char *send, float *left, float *right)
+{
+    const u32 entries = *(const u32 *)(send + 8);
+    for (u32 k = 0; k < entries && k < 36; k++) {
+        const u8 *e = (const u8 *)send + 0xc + 12 * k;
+        const float v = *(const float *)(e + 4);
+        if (e[1] == 0) *left += v; else if (e[1] == 1) *right += v;
+    }
+}
+static void low_pass(float *x, struct passes *f, float hertz) /* 12 dB an octave */
+{
+    const float w = clamp(hertz, 60.0f, 15000.0f) * (3.14159265f / 48000.0f), g = w * (15.0f - w * w) / (15.0f - 6.0f * w * w);
+    const float k = 1.41421356f, a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    float a = f->a, b = f->b;
+    for (int i = 0; i < FRAMES; i++) {
+        const float v3 = x[i] - b, v1 = a1 * a + a2 * v3, v2 = b + a2 * a + a3 * v3;
+        a = 2.0f * v1 - a; b = 2.0f * v2 - b; x[i] = v2;
+    }
+    f->a = a + 1e-20f; f->b = b + 1e-20f;
+}
+static void punch(float *x, struct passes *f, float amount) /* a wide rise around 170 Hz */
+{
+    const float g = 0.011127f, k = 1.2f, a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    float a = f->a, b = f->b;
+    for (int i = 0; i < FRAMES; i++) {
+        const float v3 = x[i] - b, v1 = a1 * a + a2 * v3, v2 = b + a2 * a + a3 * v3;
+        a = 2.0f * v1 - a; b = 2.0f * v2 - b; x[i] += amount * k * v1;
+    }
+    f->a = a + 1e-20f; f->b = b + 1e-20f;
+}
+/* The rolling echo of other people's shots. The game's own reverb is that of the room the listener is in, which outdoors is next
+ * to nothing. This one is a single echo for all guns. Each shot is first broken up into 52 reflections for each side, at uneven
+ * times over 43 ms: evenly repeating delays that short are heard as a buzz. Four long strings that feed each other, duller with
+ * every round, then make the roll, 1.8 s to die away. It goes out with the first voice of each block of samples. */
+enum { STRINGS = 4, STRING = 8192, BITS = 52, AGO = 4096 };
+static const short k_bits[2][BITS] = { /* samples ago; the other way up where negative, less one */
+    { 18, 64, -105, 123, -159, 211, 247, 307, -342, -378, 415, 459, -479, -530, -559, 626, -634, 701, -713, -776, -802, -844, -900, 907, -949, 1020, 1044, 1067, 1141, -1180, 1187, 1238, -1267, 1312, 1364, 1386, 1446, 1460, -1505, -1569, 1592, 1632, -1679, -1714, -1750, -1776, 1841, 1890, -1930, -1958, -1985, -2025 },
+    { -10, -44, -93, 139, -164, 232, -271, 301, -327, 359, 424, 452, -492, -527, 578, -609, -660, 687, 733, 750, -802, 861, -892, -924, 976, 1013, -1046, 1065, 1103, -1145, -1205, -1233, 1266, 1308, 1358, -1383, -1442, 1486, 1534, -1548, 1578, -1633, -1660, -1711, 1742, 1795, 1851, -1878, 1907, 1937, -1998, -2017 } };
+static struct { float line[STRINGS][STRING], ago[AGO], in[FRAMES], low[STRINGS]; int at, ring, last; long when; const char *to; } g_roll;
+/* Many guns at once would drive the game's limiter so hard that it can be heard on every other sound. Their loudness together
+ * is followed from block to block, and so is that of the loudest one; together they get no louder than
+ * that one, or than CROWD. A gun on its own is left alone. Their echo has a limit of its own. */
+#define CROWD 0.2f
+#define ECHOES 0.07f
+static float follow(float was, float now) { return now > was ? was + 0.3f * (now - was) : now + 0.98f * (was - now); } /* 15 ms up, 260 ms down */
+static struct { float now, top, loudness, loudest, gain, from, wet, echo, dry; } g_crowd = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+static void roll(int index)
+{
+    static const int length[STRINGS] = { 2287, 3469, 4909, 6553 };
+    static const float keep[STRINGS] = { 0.8328f, 0.7577f, 0.6753f, 0.5921f }; /* 10^(-3 length / 1.8 s) */
+    const int again = index < g_roll.last; /* voices take their turns from the highest number down */
+    g_roll.last = index;
+    if (again) return;
+    g_crowd.loudness = follow(g_crowd.loudness, root(g_crowd.now / (float)FRAMES));
+    g_crowd.loudest = follow(g_crowd.loudest, root(g_crowd.top / (float)FRAMES));
+    g_crowd.echo = follow(g_crowd.echo, root(g_crowd.wet / (float)FRAMES));
+    g_crowd.dry = g_crowd.dry + 0.25f * ((g_crowd.echo > ECHOES ? ECHOES / g_crowd.echo : 1.0f) - g_crowd.dry);
+    g_crowd.now = g_crowd.top = g_crowd.wet = 0.0f;
+    g_crowd.from = g_crowd.gain;
+    const float limit = 1.15f * g_crowd.loudest > CROWD ? 1.15f * g_crowd.loudest : CROWD;
+    g_crowd.gain = g_crowd.loudness > limit ? limit / g_crowd.loudness : 1.0f;
+    if (!g_value[DISTANT] && g_roll.ring) { memset(&g_roll, 0, sizeof g_roll); g_roll.last = index; } /* switched off while it rang */
+    if (!g_roll.ring) return;
+    long now[2];
+    clock_gettime(1, now);
+    const long ms = now[0] * 1000 + now[1] / 1000000;
+    if (ms - g_roll.when > 500) { memset(&g_roll, 0, sizeof g_roll); g_roll.last = index; return; } /* the game was paused */
+    g_roll.when = ms;
+    g_roll.ring--;
+    float *const front = g_roll.to && *(const int *)(g_roll.to + 0x30) >= 2 ? *(float *const *)(g_roll.to + 0x1988) : 0;
+    if (!front) return;
+    float bits[2][FRAMES];
+    memset(bits, 0, sizeof bits);
+    for (int i = 0; i < FRAMES; i++) { g_roll.ago[(g_roll.at + i) & (AGO - 1)] = g_roll.in[i]; g_roll.in[i] = 0.0f; }
+    for (int side = 0; side < 2; side++) for (int k = 0; k < BITS; k++) {
+        const int t = k_bits[side][k], from = g_roll.at - (t < 0 ? -t - 1 : t);
+        const float g = t < 0 ? -0.13868f : 0.13868f; /* 1 / root 52 */
+        for (int i = 0; i < FRAMES; i++) bits[side][i] += g * g_roll.ago[(from + i) & (AGO - 1)];
+    }
+    for (int i = 0; i < FRAMES; i++) {
+        const int at = (g_roll.at + i) & (STRING - 1);
+        float x[STRINGS], sum = 0.0f;
+        for (int k = 0; k < STRINGS; k++) {
+            const float old = g_roll.line[k][(at - length[k]) & (STRING - 1)];
+            g_roll.low[k] += 0.35f * (old - g_roll.low[k]) + 1e-20f; /* 3.3 kHz */
+            x[k] = g_roll.low[k] * keep[k];
+            sum += x[k];
+        }
+        for (int k = 0; k < STRINGS; k++) g_roll.line[k][at] = bits[k & 1][i] * (k & 2 ? -0.7f : 0.7f) + x[k] - 0.5f * sum;
+        front[i] += x[0] + x[2]; front[FRAMES + i] += x[1] + x[3];
+    }
+    g_roll.at = (g_roll.at + FRAMES) & (STRING - 1);
+}
+static float glide(float *was, float to, int fresh) { if (fresh) *was = to; const float from = *was; *was = from + (to - from) * 0.25f; return from; }
+static void from_afar(char *voice, float *mix, int channels, int index, const struct source *of, int kind)
+{
+    struct slot *const s = slot_for(index, of->play);
+    const int fresh = s->gain < 0.0f;
+    const int strength = kind == CLATTER ? 1 : g_value[DISTANT];
+    const float meters = effective(of->meters, strength);
+    const char *sends = voice + 0x38;
+    const u32 count = *(const u32 *)(voice + 0x18b8);
+    float left = 0.0f, right = 0.0f, muffled_left = 0.0f, muffled_right = 0.0f;
+    if (count > 4) { send_levels(sends, &left, &right); send_levels(sends + 4 * 0x310, &muffled_left, &muffled_right); }
+    const float clear = left + right, muffled = muffled_left + muffled_right, blocked = clear + muffled > 0.0001f ? clamp(muffled / (clear + muffled), 0.0f, 1.0f) : 0.0f;
+    left += muffled_left; right += muffled_right;
+    /* loudness, straight from the last value to the new one */
+    float loud = of->level * (1.0f - 0.3f * blocked);
+    if (strength > 1) loud *= clamp(exp_2(0.3f * log_2(along(k_tone, effective(of->meters, 1)) / along(k_tone, meters))), 1.0f, 1.6f); /* what the tone takes */
+    if (fresh) s->gain = loud;
+    const float from = s->gain, step = (loud - from) / (float)FRAMES;
+    s->gain = loud;
+    for (int c = 0; c < channels; c++) for (int i = 0; i < FRAMES; i++) mix[c * FRAMES + i] *= from + step * (float)(i + 1);
+    /* tone: the air takes the highs, a wall more of them; the far recordings have lost some already */
+    float hertz = along(k_tone, meters) * (kind == FAR ? 1.7f : 1.0f) * (1.0f - 0.7f * blocked);
+    hertz = glide(&s->tone, hertz, fresh);
+    const float body = along(k_punch, meters) * (kind == FAR ? 0.5f : 1.0f);
+    for (int c = 0; c < channels && c < 2; c++) {
+        if (kind != CLATTER) punch(mix + c * FRAMES, &s->punch[c], body);
+        low_pass(mix + c * FRAMES, &s->low[c], hertz);
+    }
+    if (count <= 4) return;
+    float mono[FRAMES];
+    for (int i = 0; i < FRAMES; i++) mono[i] = channels > 1 ? 0.5f * (mix[i] + mix[FRAMES + i]) : mix[i];
+    const float level = root(left * left + right * right);
+    float sum = 0.0f;
+    for (int i = 0; i < FRAMES; i++) sum += mono[i] * mono[i];
+    sum *= level * level;
+    g_crowd.now += sum;
+    if (sum > g_crowd.top) g_crowd.top = sum;
+    for (int i = 0; i < FRAMES; i++) {
+        const float g = g_crowd.from + (g_crowd.gain - g_crowd.from) * (float)(i + 1) * (1.0f / (float)FRAMES);
+        mono[i] *= g;
+        for (int c = 0; c < channels; c++) mix[c * FRAMES + i] *= g;
+    }
+    /* echo: more of it from farther away */
+    if (kind == CLATTER || !bus(sends, 2)) return;
+    const float more = 0.35f * along(k_echo, meters) * (kind == FAR ? 0.7f : 1.0f) * (1.0f + 0.12f * (float)(strength - 1)) * (1.0f + 0.5f * blocked) * level;
+    g_crowd.wet += level > 0.0f ? sum * (more / level) * (more / level) : 0.0f;
+    if (more * g_crowd.dry < 0.0005f) return;
+    for (int i = 0; i < FRAMES; i++) g_roll.in[i] += more * g_crowd.dry * mono[i];
+    if (!g_roll.ring) { long now[2]; clock_gettime(1, now); g_roll.when = now[0] * 1000 + now[1] / 1000000; }
+    g_roll.ring = 480; /* 2.6 s */
+    g_roll.to = *(const char *const *)sends;
+}
+__attribute__((visibility("hidden"))) void shape_voice(char *voice)
+{
+    const float volume = *(const float *)(voice + 0x19f4), before = *(const float *)(voice + 0x19f8);
+    const int channels = *(const int *)(voice + 0x30), index = *(const int *)(voice + 0x10);
+    float *mix = *(float **)(voice + 0x1988);
+    if (channels < 1 || channels > 8 || !mix || index < 0 || index > 255) return;
+    /* Only the game's own sound voices are numbered; they are told by who hears of their finished packets. Voice chat keeps
+     * a source running all the time, silent but at a steady -1, that has no number and so would pass for voice 0: it ran
+     * through that voice's filters between any two blocks, a click 187.5 times a second, and rolled the echo twice a block. */
+    if (*(const char *const *)(voice + 0x20) != g_base + 0xe76a10) return;
+    roll(index);
+    const struct source *const of = &g_sources[index];
+    const int kind = __atomic_load_n(&of->kind, __ATOMIC_ACQUIRE);
+    if (kind == NOT_GUN) return;
+    if (volume > 1.0f || before > 1.0f) bend(mix, FRAMES * channels);
+    if (kind == MINE) return;
+    from_afar(voice, mix, channels, index, of, kind);
+}
+/* How long a shot takes to get here, in ms; the game asks for every sound that starts, but leaves out waits up to a tenth of a
+ * second. Guns get theirs from 20 ms on. */
+__attribute__((visibility("hidden"))) int sound_delay(u32 tag, float milliseconds)
+{
+    const int gun = is_gun_sound(tag & 0xffff) || g_other[tag & 0xffff] == FOLEY;
+    if (g_other[tag & 0xffff] == CRACK) return 0;
+    if (!gun || !g_value[DISTANT]) return milliseconds > 100.0f ? (int)milliseconds : 0;
+    return (int)(milliseconds * 0.99125f); /* to 343 m/s */
 }
 /* ---- Aim Style: Halo CE's look speed-up and aim assist, written over the loaded map's own numbers ----
  * The stick's response curve is the same in both games. CE's numbers are from its a30.map and bloodgulch.map. A CE weapon
@@ -320,7 +700,7 @@ static void ce_weapon(char *weapon)
 /* Runs on the game's thread every frame, before a player's aim is worked out from the next input. */
 static void aim_style(void)
 {
-    static u32 seen; static int globals_tag = -1;
+    static u32 seen; static int globals_tag = -1; static float *far;
     const u32 *header = *(const u32 *const *)(g_base + 0x142d978); /* groups: count, address; tags: count, address */
     const u32 key = map_key();
     if (!key || !header || header[2] > 0x10000u) return;
@@ -328,11 +708,25 @@ static void aim_style(void)
     if (!instances) return;
 #define GROUP(i) (*(const unsigned short *)(instances + (u64)(i) * 8) < header[0] ? \
     *(const u32 *)(groups + (u64)*(const unsigned short *)(instances + (u64)(i) * 8) * 16) : 0)
-    if (key != seen) {
+    if (key != seen) { /* a new map */
         globals_tag = -1;
-        for (u32 i = 0; i < header[2] && globals_tag < 0; i++) if (GROUP(i) == 0x6d617467u) globals_tag = (int)i; /* matg */
+        int classes = -1;
+        far = 0;
+        for (u32 i = 0; i < header[2] && (globals_tag < 0 || classes < 0); i++) {
+            const u32 group = GROUP(i);
+            if (group == 0x6d617467u) globals_tag = (int)i; /* matg */
+            if (group == 0x736e636cu) classes = (int)i; /* sncl */
+        }
+        char *c = classes < 0 ? 0 : (char *)tag_get((u32)classes);
+        if (c && *(const int *)c > 15 && *(const u32 *)(c + 4)) {
+            far = (float *)(tag_memory(*(const u32 *)(c + 4)) + 0x98 * 15 + 0x40);
+            if (*far != 70.0f && *far != FAR_RANGE) far = 0;
+        }
+        g_classes = classes;
         seen = key;
     }
+    const float range = g_value[DISTANT] ? FAR_RANGE : 70.0f; /* how far shots are heard */
+    if (far && *far != range && !store_number(far, range)) far = 0;
     const char *globals = globals_tag < 0 ? 0 : tag_get((u32)globals_tag);
     if (!globals || !*(const u32 *)(globals + 0x104) || !*(const u32 *)(globals + 0x108)) return;
     float *control = (float *)tag_memory(*(const u32 *)(globals + 0x108));
@@ -367,7 +761,6 @@ static void aim_style(void)
  * them up on everything in sight. When it comes to the player's own flashlight, which it has just put exactly at the frame's
  * camera, ours go into the list instead: a flood from the helmet and a spotlight from the gun. Nothing of the map changes. */
 enum { NOT_ONE, OTHERS, OWN };
-static float root(float x) { __asm__("fsqrt %s0, %s1" : "=w"(x) : "w"(x)); return x; }
 static float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static int unit(float *v)
 {
@@ -389,9 +782,7 @@ static int is_flashlight(const char *light)
 enum { HELMET = 1, GUN = 2 };
 static volatile int g_mode[4] = { HELMET, HELMET, HELMET, HELMET };
 static volatile int g_hand[4] = { -1, -1, -1, -1 }; /* the gun in their hands */
-static volatile int g_presses, g_fitted, g_helmet_drawn, g_spot_drawn, g_spot_by_gun; /* for the menu's status line */
 static struct held { double seen; float aim[3], rest[3], last[3], steady, helmet, spot, power, close, beam; int falling, gun, started; } g_held[4];
-static volatile int g_around = -1; /* how bright it is around the player, in hundredths; for the menu's status line */
 static double now(void) { long t[2] = { 0, 0 }; clock_gettime(1, t); return (double)t[0] + (double)t[1] * 1e-9; } /* CLOCK_MONOTONIC */
 
 /* 3700 K, slightly to the rosy side of a glowing wire's color, as an eye used to 5000 K sees it; of brightness 1 */
@@ -402,10 +793,9 @@ struct cone { float bright, reach, size, edge, gather; };
 static const struct cone k_flood = { 4.5f, 12.0f, 6.0f, 0.642788f, 1.0f }; /* 100 degrees */
 static const struct cone k_core = { 220.0f, 34.0f, 28.0f, 0.995227f, 1.2f }; /* 11.2 degrees */
 /* The source is small here, so this one brightens with the square of closeness right up to the gun. */
-static const struct cone k_spill = { 22.0f, 26.0f, 0.5f, 0.970296f, 2.0f }; /* 28 degrees */
-/* The bright middle's share of the same, on top of k_core and gone by 10.7 m so that the far end stays as it is: white-hot on
- * anything near the gun. */
-static const struct cone k_close = { 64.7f, 3.5f, 0.2575f, 0.995227f, 1.2f }; /* 18 times as bright at 1.5 m as with k_core alone, 8 times at 3 m */
+static const struct cone k_spill = { 24.0f, 26.0f, 3.2f, 0.970296f, 2.0f }; /* 28 degrees */
+/* The bright middle's share of the same, on top of k_core and gone by 12 m so that the far end stays as it is. */
+static const struct cone k_close = { 32.0f, 4.0f, 1.6f, 0.995227f, 1.2f }; /* with k_spill, 34 at 1 m, 25 at 3 m and 17 at 5 m, where k_core has 8 */
 #define LIST_COUNT 0x1044
 #define LIST_FIRST 0x1098
 static int add_cone(char *list, const float *at, const float *ahead, const struct cone *k, float scale)
@@ -420,9 +810,9 @@ static int add_cone(char *list, const float *at, const float *ahead, const struc
     e[16] = far;
     return 1;
 }
+#define FIRST_PERSON 0x128cfd0
 /* The barrel of the gun in a player's hands and the light on it, from the first-person model as it is posed for this frame, so
  * they follow the gun through reloads, melees and all. Both relative to the eye: ahead, left, up. */
-#define FIRST_PERSON 0x128cfd0
 static int find_barrel(int gun, float *barrel, float *at)
 {
     char *const *users = ((char *const *(*)(void *))(g_base + 0x122f41c))(g_base + FIRST_PERSON);
@@ -468,8 +858,7 @@ static void point_spot(struct held *h, int gun, float drop, float dt, float *at,
     float barrel[3] = { 1.0f, 0.0f, 0.0f };
     at[0] = 0.15f; at[1] = -0.07f; at[2] = -0.05f; /* without a gun to be found: beside the eyes, at the crosshair */
     const int found = find_barrel(gun, barrel, at);
-    if (found) g_spot_by_gun++;
-    else for (int i = 0; i < 3 && h->started; i++) barrel[i] = h->rest[i];
+    if (!found) for (int i = 0; i < 3 && h->started; i++) barrel[i] = h->rest[i];
     const int near = barrel[0] > 0.9f; /* 26 degrees */
     if (!h->started || h->gun != gun) {
         for (int i = 0; i < 3; i++) { h->rest[i] = near ? barrel[i] : i ? 0.0f : 1.0f; h->last[i] = barrel[i]; }
@@ -536,7 +925,6 @@ static void dim(struct held *h, int object, float dt, int fresh)
     const float v = light_around(object);
     if (!(h->close > 0.0f)) { h->close = h->beam = 1.0f; fresh = 1; }
     if (v < 0.0f) return; /* as it was */
-    g_around = (int)(v * 100.0f + 0.5f);
     const float k = fresh ? 1.0f : dt / (EYES + dt);
     h->close += (cube_fall(v, 0.35f, 0.003f) - h->close) * k;
     h->beam += (cube_fall(v, 1.1f, 0.15f) - h->beam) * k;
@@ -593,7 +981,7 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
         if (unit(side)) for (int i = 0; i < 3; i++) aim[i] = ahead[i] * LAG_COS + side[i] * LAG_SIN;
     }
     for (int i = 0; i < 3; i++) h->aim[i] = aim[i];
-    if (h->helmet > 0.004f) { add_cone(list, at, aim, &k_flood, scale * h->helmet); g_helmet_drawn++; }
+    if (h->helmet > 0.004f) add_cone(list, at, aim, &k_flood, scale * h->helmet);
     if (h->spot > 0.004f) {
         float place[3], way[3], where[3], out[3];
         point_spot(h, g_hand[player], reticle_drop(player), dt, place, way);
@@ -604,7 +992,6 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
         add_cone(list, where, out, &k_core, scale * h->spot * h->beam);
         add_cone(list, where, out, &k_spill, scale * h->spot * h->close);
         add_cone(list, where, out, &k_close, scale * h->spot * h->close);
-        g_spot_drawn++;
     }
     return 1;
 }
@@ -619,7 +1006,6 @@ static int has_light(u32 tag, const char *weapon)
  * It gets presses of our own, a tick long and a tick apart, only when the last light goes or the first comes.
  * `tick`: the game's time; u: the player's unit, or 0; `tag`, `weapon`: the tag of the gun in hand, or 0. */
 #define HOLD_TIME 0.2
-enum { TAPPED = 1, HELD };
 static void light_button(u32 player, int tick, u32 *flags, int unit_index, const char *u, u32 tag, const char *weapon)
 {
     static struct { double pressed, acted; int unit, down, done, mode, sent, pulse, pulse_tick; } state[4];
@@ -642,13 +1028,10 @@ static void light_button(u32 player, int tick, u32 *flags, int unit_index, const
         state[player].done = 0;
     } else if (down && !state[player].done && time - state[player].pressed >= HOLD_TIME) {
         wanted = mode ^ (fitted ? GUN : HELMET);
-        g_presses = HELD;
     } else if (!down && state[player].down && !state[player].done) {
         wanted = mode ^ HELMET;
-        g_presses = TAPPED;
     }
     state[player].down = down;
-    if (!player) g_fitted = fitted;
     if (wanted >= 0) {
         mode = wanted;
         state[player].done = 1;
@@ -671,6 +1054,535 @@ static void light_button(u32 player, int tick, u32 *flags, int unit_index, const
     state[player].mode = mode;
     g_mode[player] = fitted ? mode : mode & HELMET;
 }
+/* ---- sprint ----
+ * A click of the crouch button (the left stick) while running forward, where the game itself does nothing with it. It travels
+ * as the "up" signal, which every machine already gets with a player's movement and which does nothing for someone on foot;
+ * there the player's speed is raised by it, for co-op, system link and films alike.
+ * Pressing a stick in makes it dip or slip for a moment, so what counts is how it stood shortly before, and a short dip does
+ * not end a sprint. */
+#define SPRINT_SPEED 1.35f
+#define SPRINT_VIEW 0.07f /* how much wider the view gets */
+#define SPRINT_BOB 2.0f     /* how far the gun moves with each step, and how fast the steps come, next to running */
+#define SPRINT_PACE 1.17f
+#define SLIP 0.4          /* seconds */
+/* The bob is an animation of 20 frames laid over whatever the gun is doing while its owner moves. The game sets its rate from
+ * the stick and takes no strength above 1, so for more it is laid on again. Both only on this device's screen. For each local
+ * player: first-person state, the strength to add, the rate (hook_bob, cap.s). */
+__attribute__((visibility("hidden"))) float g_pace[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+/* A gun is not held out straight on the run. A long gun turns muzzle down and in, and both arms with it as one piece. The camera
+ * is a joint of the same figure, so the arms are turned and not the whole. They turn about a point some way along the gun. A
+ * pistol, or a gun in each hand, points at the ground from the wrists: arms turned that far would show where they end. A pistol's
+ * arms go down only a little. Everything
+ * here is in the figure's own space: ahead, left, up, in 3.05 m units. */
+struct joint { float q[4], t[3], scale; };
+static void q_mul(const float *a, const float *b, float *out)
+{
+    const float x = a[3] * b[0] + b[3] * a[0] + a[1] * b[2] - a[2] * b[1], y = a[3] * b[1] - a[0] * b[2] + b[3] * a[1] + a[2] * b[0];
+    const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + b[3] * a[2], w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    out[0] = x; out[1] = y; out[2] = z; out[3] = w;
+}
+static void q_turn(const float *q, const float *v, float *out)
+{
+    const float x = 2.0f * (q[1] * v[2] - q[2] * v[1]), y = 2.0f * (q[2] * v[0] - q[0] * v[2]), z = 2.0f * (q[0] * v[1] - q[1] * v[0]);
+    const float a = v[0] + q[3] * x + q[1] * z - q[2] * y, b = v[1] + q[3] * y + q[2] * x - q[0] * z, c = v[2] + q[3] * z + q[0] * y - q[1] * x;
+    out[0] = a; out[1] = b; out[2] = c;
+}
+static void q_about(int axis, float degrees, float *q) /* up to a quarter turn */
+{
+    const float h = degrees * 0.00872664626f, h2 = h * h;
+    q[0] = q[1] = q[2] = 0.0f;
+    q[axis] = h * (1.0f - h2 / 6.0f * (1.0f - h2 / 20.0f * (1.0f - h2 / 42.0f)));
+    q[3] = 1.0f - h2 / 2.0f * (1.0f - h2 / 12.0f * (1.0f - h2 / 30.0f));
+}
+enum { LEFT_ARM = 1, RIGHT_ARM, LEFT_FORE, RIGHT_FORE, LEFT_HAND, RIGHT_HAND }; /* the same for every gun */
+/* Both hands turn about the right one and drop a little; the arms only follow, from shoulders that stay where they are. */
+static void bend_wrists(struct joint *pose, const float *turn, const float *about, float drop)
+{
+    for (int k = LEFT_ARM; k <= RIGHT_ARM; k++) {
+        struct joint *const arm = &pose[k], *const fore = &pose[k + 2], *const hand = &pose[k + 4];
+        float reach[3], to[3], whole[4], bent[4], swing[4];
+        q_turn(fore->q, hand->t, reach);
+        for (int i = 0; i < 3; i++) reach[i] += fore->t[i];
+        q_turn(arm->q, reach, reach); /* from the shoulder to the hand */
+        for (int i = 0; i < 3; i++) to[i] = arm->t[i] + reach[i] - about[i];
+        q_turn(turn, to, to);
+        for (int i = 0; i < 3; i++) to[i] += about[i];
+        to[2] -= drop;
+        q_mul(arm->q, fore->q, whole);
+        q_mul(whole, hand->q, whole);
+        q_mul(turn, whole, whole); /* how the hand is to be */
+        const float v[3] = { to[0] - arm->t[0], to[1] - arm->t[1], to[2] - arm->t[2] };
+        const float both = root(dot(reach, reach) * dot(v, v));
+        if (!(both > 1e-6f) || dot(reach, v) < 0.0f) return;
+        swing[0] = reach[1] * v[2] - reach[2] * v[1]; swing[1] = reach[2] * v[0] - reach[0] * v[2]; swing[2] = reach[0] * v[1] - reach[1] * v[0];
+        swing[3] = both + dot(reach, v);
+        const float size = 1.0f / root(dot(swing, swing) + swing[3] * swing[3]);
+        for (int i = 0; i < 4; i++) swing[i] *= size;
+        q_mul(swing, arm->q, arm->q);
+        q_turn(swing, reach, reach);
+        for (int i = 0; i < 3; i++) arm->t[i] = to[i] - reach[i];
+        q_mul(arm->q, fore->q, bent);
+        for (int i = 0; i < 3; i++) bent[i] = -bent[i];
+        q_mul(bent, whole, hand->q);
+    }
+}
+static void lower_gun(struct joint *pose, int nodes, int pistol, int both, float amount)
+{
+    if (nodes <= RIGHT_HAND || !(amount > 0.001f)) return;
+    amount = amount > 1.0f ? 1.0f : amount;
+    float hand[3], turn[4], part[4];
+    if (pistol) { /* first both arms, as one piece, from the right shoulder */
+        q_about(1, 10.0f * amount, turn);
+        for (int k = LEFT_ARM; k <= RIGHT_ARM; k++) {
+            float at[3];
+            for (int i = 0; i < 3; i++) at[i] = pose[k].t[i] - pose[RIGHT_ARM].t[i];
+            q_turn(turn, at, at);
+            for (int i = 0; i < 3; i++) pose[k].t[i] = at[i] + pose[RIGHT_ARM].t[i];
+            q_mul(turn, pose[k].q, pose[k].q);
+        }
+    }
+    q_turn(pose[RIGHT_FORE].q, pose[RIGHT_HAND].t, hand);
+    for (int i = 0; i < 3; i++) hand[i] += pose[RIGHT_FORE].t[i];
+    q_turn(pose[RIGHT_ARM].q, hand, hand);
+    for (int i = 0; i < 3; i++) hand[i] += pose[RIGHT_ARM].t[i];
+    if (!(hand[0] > -1.0f && hand[0] < 1.0f && hand[1] > -1.0f && hand[1] < 1.0f && hand[2] > -1.0f && hand[2] < 1.0f)) return;
+    if (pistol || both) {
+        q_about(1, (pistol ? 15.0f : 35.0f) * amount, turn);
+        if (!both) { q_about(2, 5.0f * amount, part); q_mul(part, turn, turn); }
+        bend_wrists(pose, turn, hand, 0.015f * amount);
+        return;
+    }
+    const float out = clamp((hand[0] - 0.09f) * 25.0f, 0.0f, 1.0f), drop = (0.008f + 0.007f * out) * amount;
+    if (hand[0] < 0.15f) hand[0] = 0.15f;
+    q_about(1, 22.0f * amount, turn); /* down */
+    q_about(2, 35.0f * amount, part); q_mul(part, turn, turn);  /* in */
+    q_about(0, -10.0f * amount, part); q_mul(turn, part, turn); /* over */
+    for (int k = LEFT_ARM; k <= RIGHT_ARM; k++) {
+        float at[3];
+        for (int i = 0; i < 3; i++) at[i] = pose[k].t[i] - hand[i];
+        q_turn(turn, at, at);
+        for (int i = 0; i < 3; i++) pose[k].t[i] = at[i] + hand[i];
+        pose[k].t[2] -= drop;
+        q_mul(turn, pose[k].q, pose[k].q);
+    }
+}
+static struct { volatile int on; volatile float ease, zoom; volatile int kill; const char *volatile hands, *volatile tag; } g_sight[4];
+static float tan_(float x) { const float q = x * x; return x * (15.0f - q) / (15.0f - 6.0f * q); }
+static float atan_(float x)
+{
+    const float y = x > 1.0f ? 1.0f / x : x, q = y * y, a = y * (0.9998660f + q * (-0.3302995f + q * (0.1801410f + q * (-0.0851563f + q * 0.0208351f))));
+    return x > 1.0f ? 1.57079633f - a : a;
+}
+/* In the sights both arms bring the gun over, as one piece, until the line along its top runs just under the middle of the view;
+ * a rifle also comes closer. The numbers are for each gun as it is held at rest, the same for the Chief and the Elites, so that
+ * all it does on its own (recoil, breathing) stays. In the figure's own space: ahead, left, up, in 3.05 m units. */
+static const struct { int kill; float move[3], tilt; } k_sights[] = { /* tilt: muzzle down, degrees, about its front sight */
+    { 5, { -0.055f, 0.0395f, -0.0090f }, 5.0f }, /* magnum */
+    { 6, { -0.100f, 0.0512f, -0.0095f } }, /* plasma pistol */
+    { 7, { -0.020f, 0.0591f, -0.0375f } }, /* needler */
+    { 8, { -0.045f, 0.0505f, -0.0068f } }, /* mauler */
+    { 9, { -0.030f, 0.0355f, -0.0030f } }, /* SMG */
+    { 10, { -0.040f, 0.0485f, -0.0110f } }, /* plasma rifle */
+    { 13, { -0.050f, 0.0440f, -0.0030f } }, /* shotgun */
+    { 16, { -0.045f, 0.0366f, -0.0085f } }, /* assault rifle */
+    { 17, { -0.090f, 0.0563f, -0.0155f } }, /* spiker */
+    { 22, { -0.030f, 0.0390f, 0.0130f } }, /* brute shot */
+    { -1, { -0.020f, 0.0350f, -0.0150f } } }; /* anything else: over, and a little down */
+#define FRONT_SIGHT 0.236f
+__attribute__((visibility("hidden"))) void aim_gun(const char *hands, const char *slot, struct joint *pose)
+{
+    int player = -1;
+    for (int i = 0; i < 4; i++) if (g_sight[i].hands == hands && g_sight[i].ease > 0.0f) player = i;
+    if (player < 0 || slot != hands + 0x30 || *(const int *)(slot + 0x46c) <= RIGHT_HAND || !g_sight[player].tag) return;
+    const float ease = g_sight[player].ease, part = ease * ease * (3.0f - 2.0f * ease);
+    int k = 0;
+    while (k_sights[k].kill != -1 && k_sights[k].kill != g_sight[player].kill) k++;
+    /* The game tips the gun toward the crosshair by the world's field of view, but draws it with its own, so its line would pass
+     * the crosshair by; the rest of the way is added here, about the eye. */
+    const char *const *views = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x128ca18);
+    float down = 0.0f, turn[4];
+    if (*views) {
+        const char *view = *views + 0x3d0 * (u64)player;
+        const float world = *(const float *)(view + 0x184) * 0.5f, low = *(const float *)(view + 0x1a8);
+        if (world > 0.05f && world < 1.1f && low > -0.5f && low < 0.5f) {
+            const float tipped = tan_(world) * low, drawn = world * 0.785f, gun = drawn * *(volatile float *)(g_base + 0x12f6350);
+            const float to = tan_(gun) * tipped / tan_(drawn);
+            down = (to < 0.0f ? -atan_(-to) : atan_(to)) - (tipped < 0.0f ? -atan_(-tipped) : atan_(tipped));
+        }
+    }
+    q_about(1, down * 57.2957795f * part, turn);
+    float tilt[4];
+    q_about(1, k_sights[k].tilt * part, tilt);
+    const float *const offset = (const float *)(g_sight[player].tag + 0x4d8); /* the gun's own, from the eye */
+    const float eye[3] = { offset[0] + pose[0].t[0], offset[1] + pose[0].t[1], offset[2] + pose[0].t[2] }; /* and that of the joint both arms hang from */
+    for (int arm = LEFT_ARM; arm <= RIGHT_ARM; arm++) {
+        float at[3];
+        for (int i = 0; i < 3; i++) at[i] = pose[arm].t[i] + k_sights[k].move[i] * part + eye[i];
+        at[0] -= FRONT_SIGHT; q_turn(tilt, at, at); at[0] += FRONT_SIGHT;
+        q_turn(turn, at, at);
+        for (int i = 0; i < 3; i++) pose[arm].t[i] = at[i] - eye[i];
+        q_mul(tilt, pose[arm].q, pose[arm].q);
+        q_mul(turn, pose[arm].q, pose[arm].q);
+    }
+}
+/* At rest the game plays a slow swaying, three seconds long, over and over. In the sights the gun is held almost still: most of
+ * the way back to that animation's first frame, which is the pose the numbers above are for. In place of the call that works out
+ * the pose of the animation being played, before anything is laid over it. Only for the resting ones, so firing and reloading
+ * stay whole; and the game's idle flourishes do not start. */
+#define SIGHTS_STILL 0.88f /* how much of the swaying is taken out */
+typedef void (*frame_fn)(void *manager, void *, float weight, void *, int nodes, void *pose, void *, int);
+__attribute__((visibility("hidden"))) void settle(char *manager, const char *hands, int nodes, struct joint *pose)
+{
+    enum { IDLE = 12, POSING = 99, MANAGER = 176, ONE = 0x34 };
+    const frame_fn frame = (frame_fn)(g_base + 0x7f00a8);
+    char *const slot = manager - 0x2c;
+    float still = 0.0f;
+    for (int i = 0; i < 4; i++) if (g_sight[i].hands == hands && slot == hands + 0x30) still = g_sight[i].ease;
+    if (still > 0.0f) *(short *)(slot + 0x158) = 0;
+    const int state = *(const int *)(slot + 0xbc);
+    if (!(still > 0.0f) || nodes <= 1 || nodes > 64 || (state != IDLE && state != POSING)) { frame(manager, 0, 1.0f, 0, nodes, pose, 0, 0); return; }
+    struct joint rest[64];
+    u64 copy[MANAGER / 8];
+    for (int i = 0; i < nodes; i++) rest[i] = pose[i];
+    for (int i = 0; i < MANAGER / 8; i++) ((volatile u64 *)copy)[i] = *(const u64 *)(manager + i * 8);
+    frame(manager, 0, 1.0f, 0, nodes, pose, 0, 0);
+    char *channel = (char *)copy;
+    if (channel[ONE + 0x11] && *(const int *)(channel + ONE) != -1 && *(const short *)(channel + ONE + 10) >= 0) channel += ONE; /* the one it plays */
+    ((void (*)(void *, float))(g_base + 0x7f6618))(channel, 0.0f);
+    frame(copy, 0, 1.0f, 0, nodes, rest, 0, 0);
+    still *= still * (3.0f - 2.0f * still) * SIGHTS_STILL;
+    for (int k = 1; k < nodes; k++) {
+        float *const q = pose[k].q, *const to = rest[k].q;
+        const float near = q[0] * to[0] + q[1] * to[1] + q[2] * to[2] + q[3] * to[3], side = near < 0.0f ? -still : still;
+        float size = 0.0f;
+        for (int i = 0; i < 4; i++) { q[i] = q[i] * (1.0f - still) + to[i] * side; size += q[i] * q[i]; }
+        if (size > 1e-6f) { size = 1.0f / root(size); for (int i = 0; i < 4; i++) q[i] *= size; }
+        for (int i = 0; i < 3; i++) pose[k].t[i] += (rest[k].t[i] - pose[k].t[i]) * still;
+    }
+}
+/* The game's bob only tips the gun, by a degree or so; the view does not move. It is 20 frames long and holds two steps, one to
+ * each side, with the gun thrown up on only one of them, so it cannot be laid on much stronger without looking like a skip. On a
+ * sprint the head goes down and up with every step: quickly down as the foot lands, slower up again. It also leans over the
+ * foot it lands on. The arms go half as far up and down and not to the side, so that the gun moves on the screen too. */
+#define SPRINT_HEAD (0.030f / 3.048f) /* meters, up and as much down */
+#define SPRINT_SIDE (0.015f / 3.048f) /* to each side */
+#define SPRINT_NOD 0.4f               /* degrees, looking down at the bottom of a step */
+#define SPRINT_LEAN 0.6f
+#define SPRINT_DROP 0.35f             /* of a step is spent going down */
+static float wave(float turn) /* a cosine, near enough: 1 at 0, -1 at 0.5 */
+{
+    turn -= (float)(int)turn;
+    const float v = 4.0f * (turn < 0.5f ? 0.5f - turn : turn - 0.5f) - 1.0f;
+    return v * (1.5f - 0.5f * v * v);
+}
+static void step(char *channel, struct joint *pose, int nodes, float amount)
+{
+    const int camera = *(const int *)(channel - 0xdc + 0x1174);
+    const char *animation = ((const char *(*)(void *))(g_base + 0xa08afc))(channel);
+    const int frames = animation ? *(const short *)(animation + 0x10) : 0;
+    const float at = *(const float *)(channel + 0x18);
+    if (camera <= RIGHT_HAND || camera >= nodes || frames < 4 || !(at >= 0.0f && at <= (float)frames)) return;
+    const float both = at / (float)frames; /* the feet land at 0.2 and 0.7; at 0.7 the game's bob has the gun highest */
+    float one = 2.0f * both + 0.95f, nod[4], lean[4];
+    one -= (float)(int)one;
+    const float high = amount * wave(one < SPRINT_DROP ? 0.5f * one / SPRINT_DROP : 0.5f + 0.5f * (one - SPRINT_DROP) / (1.0f - SPRINT_DROP));
+    const float left = amount * wave(both + 0.8f);
+    pose[camera].t[1] += SPRINT_SIDE * left;
+    pose[camera].t[2] += SPRINT_HEAD * high;
+    for (int k = LEFT_ARM; k <= RIGHT_ARM; k++) pose[k].t[2] += SPRINT_HEAD * 0.5f * high;
+    q_about(1, -SPRINT_NOD * high, nod);
+    q_about(0, -SPRINT_LEAN * left, lean);
+    q_mul(nod, lean, nod);
+    q_mul(nod, pose[camera].q, pose[camera].q);
+}
+/* ---- recoil ----
+ * Most of the game's guns have none. The aim goes up with each shot, the way the game does it for its few guns that kick
+ * (hook_shot, cap.s: as it adds that up for each local player who sees through the shooter's eyes), and the gun is pushed back
+ * for a sixth of a second. Half as much from the hip. Only this device's own aim is touched, as if the stick had moved it. */
+#define KICK_TIME 0.15f
+static const struct { int kill; float up, back; } k_kicks[] = { /* degrees, meters */
+    { 5, 0.6f, 0.012f }, { 6, 0.1f, 0.005f }, { 7, 0.1f, 0.004f }, { 8, 0.6f, 0.014f }, { 9, 0.15f, 0.005f }, { 10, 0.1f, 0.005f },
+    { 13, 1.4f, 0.025f }, { 16, 0.15f, 0.006f }, { 17, 0.15f, 0.006f }, { 22, 1.2f, 0.022f } };
+static volatile int g_kind[4] = { -1, -1, -1, -1 }; /* the gun in each local player's hand */
+static struct { float back; double when; } g_kick[4];
+static float settled(int player) /* how much of the last kick is left */
+{
+    const float t = 1.0f - (float)(now() - g_kick[player].when) / KICK_TIME;
+    return t > 0.0f && t <= 1.0f ? t * t : 0.0f;
+}
+__attribute__((visibility("hidden"))) float shot(int player, float recoil)
+{
+    if (player < 0 || player > 3 || !g_value[RECOIL]) return recoil;
+    for (u64 i = 0; i < sizeof k_kicks / sizeof *k_kicks; i++) if (k_kicks[i].kill == g_kind[player]) {
+        const float part = 0.5f + 0.5f * g_sight[player].ease, back = g_kick[player].back * settled(player) + k_kicks[i].back * part;
+        g_kick[player].back = back < 2.5f * k_kicks[i].back ? back : 2.5f * k_kicks[i].back;
+        g_kick[player].when = now();
+        return recoil + k_kicks[i].up * part * 0.01745329252f;
+    }
+    return recoil;
+}
+static void kick(const char *hands, const char *slot, struct joint *pose)
+{
+    const char *const *all = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + FIRST_PERSON);
+    if (!*all || *(const int *)(slot + 0x46c) <= RIGHT_HAND) return;
+    const long player = (hands - *all) / 0x2430;
+    if (player < 0 || player > 3) return;
+    const float left = settled((int)player);
+    for (int arm = LEFT_ARM; arm <= RIGHT_ARM && left > 0.0f; arm++) pose[arm].t[0] -= g_kick[player].back * left / 3.048f;
+}
+__attribute__((visibility("hidden"))) void finish_pose(const char *hands, const char *slot, struct joint *pose)
+{
+    aim_gun(hands, slot, pose);
+    kick(hands, slot, pose);
+}
+/* The reticle's size for each local player (hook_bob, cap.s): the scale of the place its pieces are laid out from. */
+#define SIGHTS_RETICLE 0.7f
+__attribute__((visibility("hidden"))) float g_reticle[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+typedef void (*overlay_fn)(void *, void *, void *, int, void *, void *, int, float);
+__attribute__((visibility("hidden"))) void bob(void *channel, const char *hands, overlay_fn lay, int nodes, void *pose, void *none, int zero, float strength)
+{
+    for (int i = 0; i < 4; i++) if (hands && g_sight[i].hands == hands) strength *= 1.0f - 0.7f * g_sight[i].ease; /* held steadier in the sights */
+    lay(channel, 0, 0, nodes, pose, 0, 0, strength);
+    for (int i = 0; i < 4; i++) if (hands && g_bob[i].hands == hands) {
+        lower_gun((struct joint *)pose, nodes, g_bob[i].pistol, *(const int *)(hands + 0x11f8) != -1, g_bob[i].low * strength);
+        for (float more = g_bob[i].more; more > 0.001f; more -= 1.0f) lay(channel, 0, 0, nodes, pose, 0, 0, strength * (more < 1.0f ? more : 1.0f));
+        if (g_bob[i].low > 0.0f) step(channel, pose, nodes, g_bob[i].low * strength);
+    }
+}
+/* ---- aiming down the sights ----
+ * Held on the trigger that fires the left gun of two. A gun with a scope gets the game's own zoom, which everyone in a game
+ * already knows of; any other gets a narrower view here, and is called out to the others as the "down" signal, next to
+ * sprint's "up". The buttons are moved in the game's own table of them, and only on foot: vehicles keep theirs. */
+#define SIGHTS_SPEED 0.5f
+#define SIGHTS_PISTOL 1.7f /* how much closer things look */
+#define SIGHTS_LONG 2.0f
+enum { DO_SWITCH_GRENADE = 1, DO_GRENADE = 7, DO_FIRE = 8, DO_ZOOM = 14, DPAD_LEFT = 4 };
+static int pad_of(u32 player) /* 4: none */
+{
+    const char *const *users = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x128d220);
+    const int who = *users ? *(const int *)(*users + 4 + 4 * player) : -1;
+    const u32 pad = who == -1 ? 4 : *(const u32 *)(*users + 0x34 + 4 * (u64)(who & 0xffff));
+    return pad < 4 ? (int)pad : 4;
+}
+/* The pull of the trigger, 0 to 1, as steps: 1 as soon as it moves, 2 all the way. It has to go back a little further than it came. */
+static int pulled(float amount, int was, int steps)
+{
+    if (steps > 1 && amount >= (was == 2 ? 0.8f : 0.9f)) return 2;
+    return amount >= (was ? 0.06f : 0.1f);
+}
+/* The game counts a trigger as pulled all the way as soon as the pad sends its button, which most Android pads do along with how
+ * far it is; so how far is taken from where the game notes that down (0x45ed7d8: four pads of 0x38 bytes: in use, device, ...,
+ * the two triggers at 0x18). Some pads call the left one a brake, which the game does not ask for. */
+typedef float (*axis_fn)(const void *event, int axis, u64 finger);
+static axis_fn g_axis;
+static volatile u8 g_brake[4];
+static float axis(const void *event, int which, u64 finger)
+{
+    const float value = g_axis(event, which, finger);
+    if (which == 17) { /* the left trigger; 23 is the brake */
+        const int device = ((int (*)(const void *))(g_base + 0x1235680))(event);
+        const float brake = g_axis(event, 23, finger);
+        for (int i = 0; i < 4; i++) {
+            const int *pad = (const int *)(g_base + 0x45ed7d8 + 0x38 * i);
+            if (pad[0] && pad[1] == device) g_brake[i] = brake >= 1.0f ? 255 : brake > 0.0f ? (u8)(brake * 255.0f) : 0;
+        }
+    }
+    return value;
+}
+static void extend_input(void)
+{
+    void *volatile *const slot = (void *volatile *)(g_base + 0x127ec58);
+    if (*slot == (void *)axis) return;
+    const u64 page = (u64)slot & ~0x3fffull;
+    if (mprotect((void *)page, 0x4000, 3)) return;
+    g_axis = (axis_fn)*slot;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    *slot = (void *)axis;
+    mprotect((void *)page, 0x4000, 1);
+}
+static int pull_of(int pad, int right) /* 0 to 255 */
+{
+    const u8 told = *(const volatile u8 *)(g_base + 0x45ed7d8 + 0x38 * pad + 0x18 + right), brake = right ? 0 : g_brake[pad];
+    return told > brake ? told : brake;
+}
+static void sights(char *user, u32 player, int unit, const char *u, int seat, int weapon, const char *tag, int kill)
+{
+    static struct { int moved, was, level, mine, out, unit; int deep, clicked; double seen; float set[2], own[2]; } state[4];
+    static int gradual[4]; /* pads whose trigger has been seen part of the way */
+    const int pad = pad_of(player), foot = u && seat == -1 && *(const int *)(u + 0x10) == -1 && u[0x4c2] && (u8)u[0x4c2] != 2;
+    const int use = g_value[SIGHTS] && foot && *(const signed char *)(u + 0x25b) == -1; /* a second gun already in hand keeps its trigger */
+    short *const zoom = (short *)(user + 0x2a);
+    const double time = now();
+    int on = 0;
+    g_sight[player].on = 0;
+    if (pad > 3) return;
+    float *const look = (float *)(g_base + 0x12aa000 + 0x34 * pad); /* how fast it turns, sideways and up; then the buttons */
+    u8 *const button = (u8 *)(look + 2);
+    const u8 *const input = (const u8 *)g_base + 0x12aa0d0 + 0x100 * pad;
+    if (use && button[DO_SWITCH_GRENADE] < 16) {
+        if (button[DO_SWITCH_GRENADE] != DPAD_LEFT) { state[player].was = button[DO_SWITCH_GRENADE]; button[DO_SWITCH_GRENADE] = DPAD_LEFT; state[player].moved = 1; }
+        if (state[player].moved) button[DO_GRENADE] = (u8)state[player].was;
+    } else if (state[player].moved) {
+        if (button[DO_SWITCH_GRENADE] == DPAD_LEFT) button[DO_SWITCH_GRENADE] = (u8)state[player].was;
+        if (button[DO_GRENADE] == state[player].was) button[DO_GRENADE] = (u8)(button[DO_FIRE] ^ 1); /* the other trigger */
+        state[player].moved = 0;
+    }
+    if (state[player].unit != unit) { state[player].unit = unit; state[player].level = 0; state[player].mine = -1; state[player].out = 0; }
+    if (use) {
+        *(u32 *)(user + 4) &= ~(1u << 11 | 1u << 19 | 1u << 23); /* there is no left gun to fire */
+        *(float *)(user + 0x20) = 0.0f;
+        *(unsigned short *)(user + 8) &= (unsigned short)~0x30u; /* nor one to pick up */
+        const int trigger = (button[DO_FIRE] ^ 1) & 1, scopes = tag ? *(const short *)(tag + 0x33e) : 0;
+        const int far = pull_of(pad, trigger), clicked = button[DO_ZOOM] < 16 && input[12 * button[DO_ZOOM] + 2];
+        if (far > 12 && far < 243) gradual[pad] = 1;
+        /* not by whether the game calls it pulled: that takes a quarter of the way, and easing off a little ends it */
+        const float amount = gradual[pad] ? (float)far / 255.0f : input[12 * trigger + 2] ? *(const float *)(input + 12 * trigger + 4) : 0.0f;
+        const char *const *view = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x128c9b0);
+        const int free = *view && *(const int *)(*view + 0x644 + 12 * player) == 0 && weapon != -1 && tag &&
+            (((int (*)(int))*(void **)(g_base + 0x1279c70))(unit) & 1); /* own eyes, and not reloading, throwing, hitting, swapping */
+        int level = state[player].level = pulled(amount, state[player].level, scopes);
+        if (!level) state[player].out = state[player].deep = 0;
+        if (level && clicked && !state[player].clicked) state[player].deep ^= 1;
+        state[player].clicked = clicked;
+        if (level == 2 && !gradual[pad]) level = 1 + state[player].deep; /* on or off: the click chooses */
+        if (scopes > 0) {
+            if (free && state[player].mine >= 0 && *zoom == -1 && !clicked) state[player].out = 1; /* shot out of the scope: pull again */
+            const int want = !free || state[player].out ? -1 : level - 1;
+            *zoom = (short)(want < scopes ? want : scopes - 1);
+            user[0xc4] = 0; /* the stick's click has no part in it now */
+            state[player].mine = *zoom;
+            on = *zoom >= 0;
+        } else {
+            state[player].mine = -1;
+            on = free && level && kill != 35 && kill != 36 && *(const float *)(tag + 0x34c) >= 5.0f; /* not for blades, hammers, things to carry */
+            if (on) { *zoom = -1; user[0xc4] = 0; }
+        }
+        const int close = on && scopes <= 0;
+        if (close) {
+            char *const *hands = ((char *const *(*)(void *))(g_base + 0x122f41c))(g_base + FIRST_PERSON);
+            g_sight[player].zoom = kill >= 5 && kill <= 8 ? SIGHTS_PISTOL : SIGHTS_LONG;
+            g_sight[player].kill = kill; g_sight[player].tag = tag;
+            g_sight[player].hands = hands && *hands ? *hands + 0x2430 * (u64)player : 0;
+        }
+        g_sight[player].on = on;
+        on = close;
+    } else state[player].mine = -1;
+    float dt = (float)(time - state[player].seen), ease = g_sight[player].ease;
+    state[player].seen = time;
+    dt = dt > 0.0f && dt < 0.1f ? dt : 0.0f;
+    ease = on ? (ease + 6.0f * dt < 1.0f ? ease + 6.0f * dt : 1.0f) : (ease - 8.0f * dt > 0.0f ? ease - 8.0f * dt : 0.0f);
+    g_sight[player].ease = ease;
+    g_reticle[player] = 1.0f - (1.0f - SIGHTS_RETICLE) * ease * ease * (3.0f - 2.0f * ease);
+    /* the stick turns slower by as much as things look closer; the player's own speed is kept aside meanwhile */
+    const float slower = 1.0f + (g_sight[player].zoom - 1.0f) * ease * ease * (3.0f - 2.0f * ease);
+    for (int i = 0; i < 2; i++) {
+        if (look[i] != state[player].set[i]) state[player].own[i] = look[i];
+        state[player].set[i] = ease > 0.0f ? state[player].own[i] / slower : state[player].own[i];
+        if (look[i] != state[player].set[i]) look[i] = state[player].set[i];
+    }
+}
+/* The first player's field of view: the setting, a little more while sprinting, less in the sights. */
+static float tall(float half) { return atan_(0.75f * tan_(half)); } /* half the view's height, from half its width at 4:3 */
+static void see(float sprinting)
+{
+    static int changed;
+    const float wide = (float)g_value[FOV] / 70.0f * (1.0f + SPRINT_VIEW * sprinting), ease = g_sight[0].ease;
+    volatile float *const weapon = (volatile float *)(g_base + 0x12f6350); /* the gun's own field of view, as a part of the world's */
+    const float usual = g_value[WEAPON] ? k_weapon[g_value[FOV] - 60] : 0.88f;
+    if (!(ease > 0.0f)) { g_pad->fp_scale = wide; if (changed) *weapon = usual; changed = 0; return; }
+    const float half = wide * 0.610865238f, close = 1.0f + (g_sight[0].zoom - 1.0f) * ease * ease * (3.0f - 2.0f * ease); /* 35 degrees */
+    const float now_half = half < 1.1f ? atan_(tan_(half) / close) : half / close;
+    g_pad->fp_scale = now_half / 0.610865238f;
+    if (half < 1.1f) { *weapon = usual * tall(half) / tall(now_half); changed = 1; } /* the gun is not magnified with the world */
+}
+static void sprint(char *user, u32 player, int unit, const char *u, int seat)
+{
+    static struct { int unit, down, armed, on; double full, until, steady, began, seen; float wide; } state[4];
+    unsigned short *const rise = (unsigned short *)(user + 0x68);
+    const double time = now();
+    const int mode = u && seat == -1 && *(const int *)(u + 0x10) == -1 ? (u8)u[0x4c2] : 0; /* 1: on foot, 2: flying in Forge */
+    if (!mode || mode == 2) state[player].unit = 0;
+    else {
+        const u32 pad = (u32)pad_of(player);
+        const u8 *input = (const u8 *)g_base + 0x12aa0d0 + 0x100 * (pad & 3);
+        const int down = pad < 4 && input[0xcd] < 16 && input[12 * (u64)input[0xcd] + 2];
+        if (state[player].unit != unit) { state[player].unit = unit; state[player].down = 1; state[player].armed = state[player].on = 0; state[player].full = -10.0; }
+        const float ahead = *(const float *)(user + 0x14), aside = *(const float *)(user + 0x18), off = aside < 0.0f ? -aside : aside;
+        const u32 busy = 1u | 1u << 5 | 1u << 6 | 1u << 11 | 1u << 18 | 1u << 19 | 1u << 23 | 1u << 28; /* crouch, melee, the triggers, throw */
+        const int crouched = *(const u32 *)(user + 4) & 1, free = g_value[SPRINT] && !g_sight[player].on && *(const short *)(user + 0x2a) == -1 && !(*(const u32 *)(user + 4) & (busy & ~1u));
+        const int forward = ahead >= 0.5f && off <= ahead;
+        if (ahead >= 0.7f && off <= ahead) state[player].full = time;
+        if (down && !state[player].down) {
+            if (!state[player].on) state[player].armed = forward || time - state[player].full < SLIP;
+            else if (time - state[player].began > 0.2) state[player].on = state[player].armed = 0; /* clicked again */
+        }
+        if (down && state[player].armed) state[player].until = time + SLIP;
+        if (state[player].armed && time > state[player].until) state[player].armed = 0;
+        if (!free) state[player].armed = state[player].on = 0;
+        else if (state[player].armed && forward && !crouched) { if (!state[player].on) state[player].began = time; state[player].on = 1; state[player].armed = down; state[player].steady = time; }
+        if (state[player].on) {
+            if (forward) state[player].steady = time;
+            else if (time - state[player].steady > (ahead > 0.1f && off <= 1.5f * ahead ? 0.25 : 0.12)) state[player].on = 0;
+            if (crouched && !down) state[player].on = 0;
+        }
+        state[player].down = down;
+        *rise = (unsigned short)((*rise & ~3u) | (state[player].on ? 1u : g_sight[player].on ? 2u : 0u)); /* the shoulder buttons are "up" and "down" too */
+    }
+    float dt = (float)(time - state[player].seen), wide = state[player].wide; /* the view widens a little, and comes back */
+    state[player].seen = time;
+    dt = dt > 0.0f && dt < 0.1f ? dt : 0.0f;
+    const float want = mode && mode != 2 && state[player].unit && state[player].on ? 1.0f : 0.0f, step = dt * (want > 0.0f ? 5.0f : 8.0f); /* up again faster: shooting brings it up */
+    if (wide == want && !(wide > 0.0f)) { if (!player) see(0.0f); return; }
+    wide = wide < want ? (wide + step < want ? wide + step : want) : (wide - step > want ? wide - step : want);
+    state[player].wide = wide;
+    const float ease = wide * wide * (3.0f - 2.0f * wide);
+    char *const *hands = ((char *const *(*)(void *))(g_base + 0x122f41c))(g_base + FIRST_PERSON);
+    g_bob[player].hands = hands && *hands ? *hands + 0x2430 * (u64)player : 0;
+    g_bob[player].more = (SPRINT_BOB - 1.0f) * ease;
+    g_bob[player].low = ease;
+    g_pace[player] = 1.0f + (SPRINT_PACE - 1.0f) * ease;
+    if (!player) see(ease);
+}
+/* Each tick, before it works out the speed, the game turns a character's stick input toward where the body faces and clears its
+ * vertical part, which is the "up" signal. hook_clear (cap.s) sees it just before that, on every machine alike, and keeps here
+ * whether each player is sprinting (1) or aiming (2). */
+__attribute__((visibility("hidden"))) u8 g_sprints[16];
+/* A player's running speed, as the game has just worked it out for a character on foot. */
+__attribute__((visibility("hidden"))) float sprint_scale(const char *u, float speed)
+{
+    const int player = *(const int *)(u + 0x17c);
+    if (player != -1 && g_sprints[player & 15] == 2) return speed * SIGHTS_SPEED;
+    if (player == -1 || g_sprints[player & 15] != 1 || !(*(const float *)(u + 0x1f0) > 0.0f)) return speed;
+    for (int i = 0; i < 3; i++) g_runner[player & 15].at[i] = *(const float *)(u + 0x54 + 4 * i);
+    g_runner[player & 15].when = now();
+    return speed * SPRINT_SPEED;
+}
+/* ---- truer and further in the sights ----
+ * Every machine in a game works out every shot, and they all have to come to the same: so this goes by g_sprints, which they all
+ * have, and not by the setting or by this device's own trigger. */
+#define SIGHTS_SPREAD 0.7f /* also in more_cone, more.s */
+#define SIGHTS_RANGE 1.3f  /* also in more_range */
+static int in_sights(const char *weapon) /* its holder, on foot */
+{
+    const int unit = *(const int *)(weapon + 0x16c);
+    const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
+    const char *headers = *globals ? *(const char *const *)(*globals + 0x48) : 0;
+    if (unit == -1 || !headers || headers[(u64)(unit & 0xffff) * 16 + 3] != 0) return 0; /* 0: a character */
+    const char *u = object_memory(headers, unit);
+    const int player = *(const int *)(u + 0x17c);
+    return player != -1 && *(const short *)(u + 0x246) == -1 && g_sprints[player & 15] == 2;
+}
+__attribute__((visibility("hidden"))) float spread(const char *weapon) { return in_sights(weapon) ? SIGHTS_SPREAD : 1.0f; }
+/* A bullet that was just made. It keeps the distance at which it has lost all its force (only the Shotgun and the Mauler have
+ * such a thing; the others end there); how far it goes is looked up on the way, by a mark. */
+__attribute__((visibility("hidden"))) void born(int bullet, const char *weapon)
+{
+    if (!in_sights(weapon)) return;
+    const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
+    char *b = (char *)object_memory(*(const char *const *)(*globals + 0x48), bullet);
+    *(u32 *)(b + 0x160) |= 1u << 30;
+    *(float *)(b + 0x1c0) *= SIGHTS_RANGE;
+}
 /* ---- the assault rifle's pause after its first bullet ----
  * Only this device's own trigger is touched, before the game reads it, so co-op, system link and films stay in step. */
 __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 player)
@@ -682,7 +1594,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     u32 *flags = (u32 *)(user + 4);
     int *phase = &state[player].phase;
     const int unit = *(int *)user;
-    if (unit == -1) { for (int i = 0; i < 5; i++) g_own[player][i] = -1; *phase = UP; g_hand[player] = -1; light_button(player, time, flags, -1, 0, 0, 0); return; }
+    if (unit == -1) { for (int i = 0; i < 5; i++) g_own[player][i] = -1; *phase = UP; g_hand[player] = -1; g_kind[player] = -1; light_button(player, time, flags, -1, 0, 0, 0); sights(user, player, -1, 0, -1, -1, 0, -1); if (!player) see(0.0f); return; }
     const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
     const char *headers = *globals ? *(const char *const *)(*globals + 0x48) : 0;
     const char *u = headers && *(const u32 *)(headers + (u64)(unit & 0xffff) * 16 + 12) ? object_memory(headers, unit) : 0;
@@ -693,6 +1605,11 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     const u32 held_tag = weapon == -1 ? 0 : *(const unsigned short *)object_memory(headers, weapon);
     g_hand[player] = weapon;
     light_button(player, time, flags, unit, u, held_tag, weapon == -1 ? 0 : tag_get(held_tag));
+    const int kill = weapon == -1 ? -1 : barrel_type(tag_get(held_tag));
+    g_kind[player] = kill;
+    g_bob[player].pistol = kill >= 5 && kill <= 8; /* magnum, plasma pistol, needler, mauler */
+    sights(user, player, unit, u, seat, weapon, weapon == -1 ? 0 : tag_get(held_tag), kill);
+    sprint(user, player, unit, u, seat);
     if (!(*flags & (1u << 18))) { *phase = UP; return; } /* trigger up */
     if (*phase == AUTO) return;
     if (!u || !g_value[TAP]) { *phase = AUTO; return; }
@@ -710,7 +1627,8 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     *flags &= ~(1u << 18);
     *(float *)(user + 0x1c) = 0.0f;
 }
-extern void hook_cap(void), hook_loop(void), hook_tab(void), hook_fire(void), hook_mix(void), hook_simple(void);
+extern void hook_cap(void), hook_loop(void), hook_tab(void), hook_fire(void), hook_mix(void), hook_simple(void), hook_speed(void), hook_delay(void), hook_clear(void), hook_bob(void);
+extern void hook_settle(void), hook_pose(void), hook_reticle(void), hook_shot(void), hook_spread(void), hook_born(void); /* from more.s */
 static int original_count(int category) { return ((int (*)(int))ORIG(0))(category); }
 static int hook_count(int category)
 {
@@ -747,26 +1665,11 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
     put(row->text, sizeof row->text, k_rows[r].label);
     put(row->hint, sizeof row->hint, k_rows[r].about);
     if (r == FLASH) put(row->detail, sizeof row->detail, g_value[r] == 0 ? "Original" : "Realistic");
-    else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Shrinks with FOV");
+    else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Scales with FOV");
     else {
+        if (r == DISTANT && !g_value[r]) { put(row->detail, sizeof row->detail, "Off"); return 1; }
         put_int(row->detail, sizeof row->detail, r == GUNS ? g_value[r] / 100 : g_value[r]);
-        put(row->detail, sizeof row->detail, r == FOV ? "" : r == GUNS ? "x" : "%");
-    }
-    if (r == FLASH && focused && g_value[r]) { 
-        put(row->hint, sizeof row->hint, " Status: this gun "); put(row->hint, sizeof row->hint, g_fitted ? "has a light" : "has none");
-        put(row->hint, sizeof row->hint, ", last press "); put(row->hint, sizeof row->hint, g_presses == TAPPED ? "tap" : g_presses == HELD ? "hold" : "none");
-        put(row->hint, sizeof row->hint, ", helmet drawn "); put_int(row->hint, sizeof row->hint, g_helmet_drawn > 999999 ? 999999 : g_helmet_drawn);
-        put(row->hint, sizeof row->hint, ", spot drawn "); put_int(row->hint, sizeof row->hint, g_spot_drawn > 999999 ? 999999 : g_spot_drawn);
-        if (g_around >= 0) { put(row->hint, sizeof row->hint, ", light here "); put_int(row->hint, sizeof row->hint, g_around); }
-        put(row->hint, sizeof row->hint, ", on gun "); put_int(row->hint, sizeof row->hint, g_spot_by_gun > 999999 ? 999999 : g_spot_by_gun);
-    }
-    if (r == GUNS && focused) {
-        ensure_scanned();
-        put(row->hint, sizeof row->hint, g_gun_count ? " This map: " : " This map (no list): ");
-        put_int(row->hint, sizeof row->hint, g_boosted > 999999 ? 999999 : g_boosted);
-        put(row->hint, sizeof row->hint, " of yours raised, ");
-        put_int(row->hint, sizeof row->hint, g_left > 999999 ? 999999 : g_left);
-        put(row->hint, sizeof row->hint, " others left alone.");
+        put(row->detail, sizeof row->detail, r == FOV ? "" : r == GUNS || r == DISTANT ? "x" : "%");
     }
     return 1;
 }
@@ -777,9 +1680,89 @@ static int hook_change(int category, int index, int step)
     return step_row(r, step, r == WEAPON || r == FLASH);
 }
 
+/* ---- soft edges while aiming ----
+ * The finished picture is blurred by the routine that makes the backdrop of the pause menu, and laid over itself in a mesh that is
+ * clear in the middle and solid at the rim, by the one that draws the menus' pictures. All of it goes as the menus do it (0x9bd370),
+ * just before the first of the heads-up display, which stays sharp. The game reaches that through a table, where ours goes in. */
+#define SOFT_CLEAR 0.50f /* from the middle: nothing up to here, all of it at SOFT_FULL; 1 is the middle of each edge */
+#define SOFT_FULL 1.15f
+static void (*g_hud)(int);
+static void soften(float amount)
+{
+    enum { WIDE = 12, HIGH = 8 };
+    struct corner { float x, y, u, v; u32 color; } quad[4];
+    struct { u32 pad0[4], texture; u32 pad1[2]; u32 repeat; u32 pad2[3]; float scale0[2]; u32 pad3[4]; float scale1[2]; u32 pad4[19]; short blend, pad5; int shader; } how;
+    struct { float x, y, w, h, near, far, more[4]; } view;
+    _Static_assert(__builtin_offsetof(__typeof__(how), texture) == 0x10 && __builtin_offsetof(__typeof__(how), repeat) == 0x1c && __builtin_offsetof(__typeof__(how), scale0) == 0x2c &&
+        __builtin_offsetof(__typeof__(how), scale1) == 0x44 && __builtin_offsetof(__typeof__(how), blend) == 0x98 && __builtin_offsetof(__typeof__(how), shader) == 0x9c && sizeof how == 0xa0, "how");
+    const char *const player_view = *(const char *const *)(g_base + 0x22d8e40);
+    const int width = *(const int *)(g_base + 0x12e9250), height = *(const int *)(g_base + 0x12e9254);
+    void *const device = *(void *const *)(g_base + 0x21e5d30);
+    int *const targets = (int *)(g_base + 0x21e5d40);
+    if (!player_view || !device || width < 64 || height < 64 || targets[0] != 1) return;
+    const short *const window = (const short *)(player_view + 0x38); /* top, left, bottom, right */
+    if (window[0] || window[1] || window[2] != height || window[3] != width) return; /* split screen */
+    ((void (*)(int))(g_base + 0xd5d724))(0);
+    const int blurred = ((int (*)(float, float))(g_base + 0xd600c8))(2.5f, 2.5f);
+    /* back to the picture itself */
+    char *const groups = g_base + 0x21fc040;
+    void *const *(*const surface)(char *, int) = (void *const *(*)(char *, int))(g_base + 0xd13ba8);
+    targets[0] = 1;
+    ((void (*)(void *, int, void *))*(void **)(g_base + 0x12790c8))(device, 0, *surface(groups + 0x58, 1));
+    const short *const last = (const short *)(g_base + 0x144cb60); /* its scissor, then its viewport */
+    memset(&view, 0, sizeof view);
+    view.x = *(const float *)(g_base + 0x21f1128) + (float)last[5]; view.y = *(const float *)(g_base + 0x21f112c) + (float)last[4];
+    view.w = (float)(last[7] - last[5]); view.h = (float)(last[6] - last[4]); view.far = 1.0f;
+    ((void (*)(void *, const void *))*(void **)(g_base + 0x1278e90))(device, &view);
+    ((void (*)(const void *))(g_base + 0xd174bc))(last);
+    void *const picture = surface(groups + 0x58 * (u64)blurred, blurred)[1];
+    if (!picture) return;
+    memset(&how, 0, sizeof how);
+    how.texture = ((u32 (*)(void *))*(void **)(g_base + 0x1278410))(picture);
+    how.scale0[0] = how.scale0[1] = how.scale1[0] = how.scale1[1] = 1.0f;
+    how.blend = 3; how.shader = -1;
+    u8 solid[HIGH + 1][WIDE + 1];
+    for (int row = 0; row <= HIGH; row++) for (int column = 0; column <= WIDE; column++) {
+        const float x = (float)(2 * column - WIDE) / (float)WIDE, y = (float)(2 * row - HIGH) / (float)HIGH;
+        const float t = clamp((root(x * x + y * y) - SOFT_CLEAR) / (SOFT_FULL - SOFT_CLEAR), 0.0f, 1.0f);
+        solid[row][column] = (u8)(255.0f * amount * t * t * (3.0f - 2.0f * t));
+    }
+    for (int row = 0; row < HIGH; row++) for (int column = 0; column < WIDE; column++) {
+        static const u8 right[4] = { 0, 1, 1, 0 }, down[4] = { 0, 0, 1, 1 };
+        int any = 0;
+        for (int k = 0; k < 4; k++) {
+            const int c = column + right[k], l = row + down[k];
+            const float x = (float)(c * width / WIDE), y = (float)(l * height / HIGH);
+            quad[k].x = x; quad[k].y = y; quad[k].u = (x + 0.5f) / (float)width; quad[k].v = (y + 0.5f) / (float)height;
+            quad[k].color = (u32)solid[l][c] << 24 | 0xffffff;
+            any |= solid[l][c];
+        }
+        if (any) ((void (*)(const void *, struct corner *))*(void **)(g_base + 0x1279380))(&how, quad);
+    }
+    ((void (*)(void *, int, void *, u64))*(void **)(g_base + 0x1278e28))(device, 0, 0, 0xffffffff80000000ull);
+    *(int *)(g_base + 0x12f3ce0) = -1;
+}
+static void hud(int user)
+{
+    const float ease = user == 0 ? g_sight[0].ease : 0.0f;
+    if (ease > 0.0f) soften(ease * ease * (3.0f - 2.0f * ease));
+    g_hud(user);
+}
+static int extend_hud(void)
+{
+    void *volatile *const slot = (void *volatile *)(g_base + 0x127a3a0);
+    if (*slot == (void *)hud) return 1;
+    const u64 page = (u64)slot & ~0x3fffull;
+    if (mprotect((void *)page, 0x4000, 3)) return 0;
+    g_hud = (void (*)(int))*slot;
+    *slot = (void *)hud;
+    mprotect((void *)page, 0x4000, 1);
+    return 1;
+}
+
 /* ---- Halo's own Game Controls page: our rows after Controller Rumble ---- */
-enum { OURS = 4, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
-static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM };
+enum { OURS = 7, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
+static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, RECOIL };
 static int ours(int name) { return name >= ID_TITLE && name < ID_TITLE + OURS; }
 enum { TAB_LEFT = 2, TAB_RIGHT = 4 };
 enum { NAME = 0x29c, DESCRIPTION = 0x29e, DISPLAY_NAME = 0x10010, DISPLAY_GROUP = 0x10012, VALUE = 0x10a, ITEMS = 0x1010a };
@@ -808,7 +1791,7 @@ static int sidebar_string_id(void *data, int element, int column, int *out)
         void *base = *(void **)((char *)data + 0x10);
         int name = -1;
         if ((METHOD(base, 0x68, string_id_fn)(base, element, NAME, &name) & 1) && ours(name)) {
-            *out = ID_VALUE + g_value[k_ours[name - ID_TITLE]] + (k_ours[name - ID_TITLE] == TAP ? 0x100 : k_ours[name - ID_TITLE] == AIM ? 0x200 : 0);
+            *out = ID_VALUE + g_value[k_ours[name - ID_TITLE]] + (k_ours[name - ID_TITLE] == TAP || k_ours[name - ID_TITLE] == SPRINT || k_ours[name - ID_TITLE] == SIGHTS || k_ours[name - ID_TITLE] == RECOIL ? 0x100 : k_ours[name - ID_TITLE] == AIM ? 0x200 : 0);
             return 1;
         }
     }
@@ -925,6 +1908,90 @@ static int main_text(void *screen, int id, unsigned short *out)
     const char *text = "EXIT GAME";
     for (int i = 0; ; i++) { out[i] = (u8)text[i]; if (!text[i]) return 1; }
 }
+/* ---- "Really exit?" ----
+ * B or Back in the main menu. The game has a dialog for B there, to sign out a player without a profile, which nobody has here:
+ * the same one is used, with other words. Yes does what the menu's own Exit Game does. more_choice (more.s) starts it on Yes. */
+enum { EXIT_DIALOG = 0x3000f, BUTTON = 13, B_BUTTON = 1, BACK_BUTTON = 13, MAIN_WINDOW = 4 };
+typedef int (*message_fn)(void *screen, const char *message);
+static void *g_exit_menus[4];
+static volatile double g_menu_top, g_asked; /* when the main menu was last seen on top, and when the question was last put */
+static volatile int g_back;
+static int on_top(const void *screen)
+{
+    const int open = *(const volatile int *)(g_base + 0x14c0c20 + 4 * MAIN_WINDOW);
+    return open > 0 && open <= 8 && *(const void *const *)(g_base + 0x14c0a80 + 0x50 * MAIN_WINDOW + 0x10 + 8 * (open - 1)) == screen;
+}
+static int ask(void *screen, int controller)
+{
+    if (*(const volatile u8 *)(g_base + 0x14c0c74) || *(const volatile float *)(g_base + 0x14c0c70) > 0.0001f) return 0; /* fading */
+    if (now() - g_asked < 0.5) return 1;
+    void *message = ((void *(*)(int, void *, int))(g_base + 0xaab050))(0x58, 0, 0);
+    if (!message) return 0;
+    const int name = *(const int *)((const char *)screen + 0x70);
+    message = ((void *(*)(void *, int, int, int, int, int))(g_base + 0xaab934))(message, controller, MAIN_WINDOW, name, EXIT_DIALOG, name);
+    ((void (*)(void *))(g_base + 0xa63ea8))(message);
+    g_asked = now();
+    return 1;
+}
+static int menu_input(void *screen, const char *message)
+{
+    const int button = *(const int *)(message + 0x24);
+    if (*(const int *)(message + 0x20) == BUTTON && (button == B_BUTTON || button == BACK_BUTTON) && ask(screen, *(const int *)(message + 0x14))) return 1;
+    return ((message_fn)g_exit_menus[0])(screen, message);
+}
+static int menu_answer(void *screen, const char *message)
+{
+    if (*(const int *)(message + 0x24) != EXIT_DIALOG) return ((message_fn)g_exit_menus[1])(screen, message);
+    int *const leaving = (int *)(g_base + 0x14bcc94);
+    if (*(const int *)(message + 0x20) == 0 && *leaving == -1) {
+        *(volatile u8 *)(g_base + 0x14c0c74) = 1; /* fade out */
+        *leaving = (*(int (**)(void))(g_base + 0x1278558))();
+    }
+    return 1;
+}
+static void menu_update(void *screen, u32 time)
+{
+    if (on_top(screen)) {
+        g_menu_top = now();
+        if (g_back) ask(screen, 0);
+    }
+    g_back = 0;
+    ((void (*)(void *, u32))g_exit_menus[2])(screen, time);
+}
+static int dialog_text(void *screen, int id, unsigned short *out)
+{
+    const char *text = 0;
+    if (*(const int *)((const char *)screen + 0x1bb8) == EXIT_DIALOG) {
+        if (id == EXIT_DIALOG) text = "This closes Halo 3.";
+        else if (id == *(const int *)((const char *)screen + 0x1bc0)) text = "REALLY EXIT?";
+    }
+    if (!text) return ((int (*)(void *, int, unsigned short *))g_exit_menus[3])(screen, id, out);
+    for (int i = 0; ; i++) { out[i] = (u8)text[i]; if (!text[i]) return 1; }
+}
+/* Android's own Back, which would otherwise close the game's window at once. 1: it is the main menu's, or the question is open. */
+__attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tuning_back(void **env, void *cls)
+{
+    if (!g_base || !g_exit_menus[2]) return 0;
+    const double time = now();
+    if (time - g_menu_top < 0.5) { g_back = 1; return 1; }
+    return 0;
+}
+static int extend_exit(void)
+{
+    static const struct { u32 slot, original; } k[4] = { { 0x1251488, 0xa395e4 }, { 0x1251490, 0xa39550 }, { 0x12513e8, 0xa38e38 }, { 0x124d1f8, 0x9c3ab8 } };
+    void *const mine[4] = { menu_input, menu_answer, menu_update, dialog_text };
+    if (*(void **)(g_base + k[0].slot) == mine[0]) return 1;
+    for (int i = 0; i < 4; i++) if (*(char **)(g_base + k[i].slot) != g_base + k[i].original) return 0;
+    for (int i = 0; i < 4; i++) {
+        void *volatile *const slot = (void *volatile *)(g_base + k[i].slot);
+        const u64 page = (u64)slot & ~0x3fffull;
+        g_exit_menus[i] = *slot;
+        if (mprotect((void *)page, 0x4000, 3)) return 0;
+        *slot = mine[i];
+        mprotect((void *)page, 0x4000, 1);
+    }
+    return 1;
+}
 __attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tuning_leaving(void **env, void *cls)
 {
     static int ready;
@@ -959,7 +2026,7 @@ static int extend_controls(void)
     mprotect(g_base + 0x1250000, 0x4000, 1);
     return 1;
 }
-static void *g_hooks[9];
+static void *g_hooks[19];
 
 static void copy_string(void **env, void *s, char *out, u64 cap)
 {
@@ -973,9 +2040,9 @@ static void copy_string(void **env, void *s, char *out, u64 cap)
 }
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
-    int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash)
+    int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");
@@ -990,8 +2057,12 @@ int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void
         g_value[i] = ok ? in[i] : k_rows[i].fallback;
     }
     publish();
-    g_hooks[0] = hook_count; g_hooks[1] = hook_read; g_hooks[2] = hook_change; g_hooks[3] = hook_loop; g_hooks[4] = hook_cap; g_hooks[5] = hook_tab; g_hooks[6] = hook_fire; g_hooks[7] = hook_mix; g_hooks[8] = hook_simple;
+    g_hooks[0] = hook_count; g_hooks[1] = hook_read; g_hooks[2] = hook_change; g_hooks[3] = hook_loop; g_hooks[4] = hook_cap; g_hooks[5] = hook_tab; g_hooks[6] = hook_fire; g_hooks[7] = hook_mix; g_hooks[8] = hook_simple; g_hooks[9] = hook_speed; g_hooks[10] = hook_delay; g_hooks[11] = hook_clear; g_hooks[12] = hook_bob;
+    g_hooks[13] = hook_settle; g_hooks[14] = hook_pose; g_hooks[15] = hook_reticle; g_hooks[16] = hook_shot; g_hooks[17] = hook_spread; g_hooks[18] = hook_born;
     __atomic_store_n(&g_pad->hooks, (void *const *)g_hooks, __ATOMIC_RELEASE);
+    extend_input();
+    if (!extend_hud()) __android_log_write(5, "Halo3Tuning", "No soft edges while aiming");
+    if (!extend_exit()) __android_log_write(5, "Halo3Tuning", "No question before leaving");
     if (!extend_menus()) __android_log_write(5, "Halo3Tuning", "Menu rows not added");
     if (!extend_controls()) { __android_log_write(5, "Halo3Tuning", "Game Controls rows not added"); return 4; }
     return 0;

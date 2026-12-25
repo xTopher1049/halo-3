@@ -14,6 +14,11 @@ llvm-objcopy-18 -O binary -j .text stick.elf stick.bin 2>/dev/null || llvm-objco
 clang --target=aarch64-linux-android28 -c "$here/src/hooks.s" -o hooks.o
 ld.lld -o hooks.elf hooks.o -Ttext=0x9b8264 --defsym=pad=0x1362000 --defsym=f0=0x1176740 --defsym=f1=0x1176818 --defsym=f2=0x1179160 -e stub_0
 llvm-objcopy-18 -O binary -j .text hooks.elf hooks.bin 2>/dev/null || llvm-objcopy -O binary -j .text hooks.elf hooks.bin
+# and the later ones, in the place of a function that nothing uses
+clang --target=aarch64-linux-android28 -c "$here/src/more.s" -o more.o
+ld.lld -o more.elf more.o -Ttext=0x7be95c --defsym=pad=0x1362000 --defsym=frame=0x7f00a8 --defsym=choice_back=0xa24c9c -e more_settle
+llvm-objcopy-18 -O binary -j .text more.elf more.bin 2>/dev/null || llvm-objcopy -O binary -j .text more.elf more.bin
+llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
 stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
@@ -45,14 +50,27 @@ def put(a,b):
 put('"Auto-launch when ready"','"Start the game right away (skip this launcher)"')
 put('"Long-press the app icon for Setup & Updates."','"To get back here, long-press the app icon and tap Launcher Settings."')
 L='Lio/github/summers_aaron/halo3/Halo3LauncherActivity;->'; B='\n    invoke-static {p0}, '+T+'boot(Landroid/app/Activity;)V\n'
+a='    invoke-virtual {p0, p1}, '+L+'startActivity(Landroid/content/Intent;)V\n'; put(a,'    invoke-static {p0, p1}, '+T+'launch(Landroid/app/Activity;Landroid/content/Intent;)V\n')
 i=s.index('.method protected onCreate('); a='    invoke-direct {p0}, '+L+'layout()V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onCreate('):i]; s=s[:i]+B+s[i:]
 i=s.index('.method protected onNewIntent('); a='    invoke-virtual {p0, p1}, '+L+'setIntent(Landroid/content/Intent;)V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onNewIntent('):i]; s=s[:i]+B+s[i:]
 open(f,'w').write(s)
 f=d+'Halo3GameActivity.smali'; s=open(f).read()
 i=one(s,'    invoke-super {p0, p1}, Landroid/app/NativeActivity;->onCreate(')
 s=s[:i]+'    invoke-static {p0}, '+T+'start(Landroid/app/Activity;)V\n\n'+s[i:]
+assert 'onBackPressed' not in s
+s+='''
+.method public onBackPressed()V
+    .locals 1
+    invoke-static {}, %spressed()Z
+    move-result v0
+    if-nez v0, :done
+    invoke-super {p0}, Landroid/app/NativeActivity;->onBackPressed()V
+    :done
+    return-void
+.end method
+'''%T
 open(f,'w').write(s)
 P
 apktool b -o rebuilt.apk s >/dev/null 2>&1; unzip -qo rebuilt.apk classes.dex
-python3 "$here/patch.py" "$in" u.apk stick.bin hooks.bin classes.dex classes2.dex libhalo3tuning.so
+python3 "$here/patch.py" "$in" u.apk stick.bin hooks.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt
 apksigner sign --ks "$ks" --ks-pass env:KEYSTORE_PASS --v1-signing-enabled false --v4-signing-enabled false --min-sdk-version 28 --out "$out" u.apk
