@@ -34,7 +34,7 @@ Needs `clang`, `lld`, `llvm-objcopy`, `llvm-nm`, `apktool`, `dalvik-exchange`, `
 [original project's releases](https://github.com/summers-aaron/halo-3/releases).
 
     keytool -genkeypair -keystore my.keystore -alias halo3 -keyalg RSA -keysize 4096 -validity 10000   # once
-    KEYSTORE=my.keystore KEYSTORE_PASS=... ./build.sh official-v0.13.5.apk Halo3-Tophers-Mod.apk
+    KEYSTORE=my.keystore KEYSTORE_PASS=... ./build.sh official-v0.13.5.apk Halo3-TophersMod.apk
 
 Never commit the key. An app only updates over one signed with the same key.
 
