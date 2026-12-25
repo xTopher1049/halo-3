@@ -25,6 +25,8 @@ def patch_so(b):
                       (0xd3b130,0xb990466a,224)):
         assert w(va)==old,(hex(va),hex(w(va)))
         put(va,0x94000000|((0x9b8264+at-va)>>2&0x3ffffff))
+    # the main menu's last entry, for leaving, stays on (it switches off the one after it, which is off anyway)
+    assert w(0xa37c94)==0x528020c2; put(0xa37c94,0x52803f42)
     # 2. first person and vehicle cameras read our values
     def redirect(adrp,ldr,rn,rt,target):
         p=(target>>12)-(adrp>>12)

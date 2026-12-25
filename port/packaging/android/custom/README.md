@@ -21,6 +21,10 @@ In the game's settings, and in the launcher's Settings:
 With the Realistic flashlight, tap the button for the helmet flood on or off, and hold it 200 ms for the spotlight on the
 assault rifle or shotgun on or off.
 
+The spotlight dims as the light around the player gets brighter, read from the level's own baked lighting.
+
+The main menu has an Exit Game entry that closes the game and the launcher, and settings pages show 10 rows instead of 7.
+
 In the launcher only: skip intro videos, and start the game right away. With the second, long-press the app icon and tap
 Launcher Settings to get back to the launcher.
 

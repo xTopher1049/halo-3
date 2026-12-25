@@ -390,7 +390,8 @@ enum { HELMET = 1, GUN = 2 };
 static volatile int g_mode[4] = { HELMET, HELMET, HELMET, HELMET };
 static volatile int g_hand[4] = { -1, -1, -1, -1 }; /* the gun in their hands */
 static volatile int g_presses, g_fitted, g_helmet_drawn, g_spot_drawn, g_spot_by_gun; /* for the menu's status line */
-static struct held { double seen; float aim[3], rest[3], last[3], steady, helmet, spot, power; int falling, gun, started; } g_held[4];
+static struct held { double seen; float aim[3], rest[3], last[3], steady, helmet, spot, power, close, beam; int falling, gun, started; } g_held[4];
+static volatile int g_around = -1; /* how bright it is around the player, in hundredths; for the menu's status line */
 static double now(void) { long t[2] = { 0, 0 }; clock_gettime(1, t); return (double)t[0] + (double)t[1] * 1e-9; } /* CLOCK_MONOTONIC */
 
 /* 3700 K, slightly to the rosy side of a glowing wire's color, as an eye used to 5000 K sees it; of brightness 1 */
@@ -496,6 +497,50 @@ static float fade(float level, float power, int falling, int wanted, float dt)
     to = to < 0.0f ? 0.0f : to > 1.0f ? 1.0f : to;
     return level + (to - level) * (dt / ((wanted ? 0.025f : 0.07f) + dt));
 }
+/* ---- how bright it is around the player ----
+ * The light the level's lightmaps cast on them, which the game keeps for whatever they are part of (themselves, or the vehicle
+ * they ride) to draw it by. It is in the same units as the lights, and no flashlight is in it. In Sierra 117 caves are under
+ * 0.1, shade is 0.2 to 0.5 and sunlight 2 to 3. Negative when not known. */
+#define OBJECTS 0x12d5f90
+#define RENDER_STATE_OF 0x12d5f30 /* by object */
+#define RENDER_STATES 0x12f4e38
+static const char *object_memory(const char *headers, int object) { return tag_memory(*(const u32 *)(headers + (u64)(object & 0xffff) * 16 + 12)); }
+static float light_around(int object)
+{
+    const char *(*const local)(void *) = (const char *(*)(void *))(g_base + 0x122f41c);
+    const char *objects = *(const char *const *)local(g_base + OBJECTS), *of = *(const char *const *)local(g_base + RENDER_STATE_OF);
+    const char *states = *(const char *const *)local(g_base + RENDER_STATES);
+    if (object == -1 || !objects || !of || !states) return -1.0f;
+    const char *headers = *(const char *const *)(objects + 0x48);
+    if (!headers) return -1.0f;
+    for (int i = 0; ; i++) { /* up to what carries them */
+        if (i == 8 || !*(const u32 *)(headers + (u64)(object & 0xffff) * 16 + 12)) return -1.0f;
+        const int above = *(const int *)(object_memory(headers, object) + 0x10);
+        if (above == -1) break;
+        object = above;
+    }
+    const int index = *(const int *)(of + (u64)(object & 0xffff) * 4);
+    const char *all = *(const char *const *)(states + 0x48);
+    if (index == -1 || (index & 0xffff) >= 2048 || !all) return -1.0f;
+    const char *state = all + (u64)(index & 0xffff) * 0x4d8;
+    if (*(const int *)(state + 8) != object || !state[3]) return -1.0f;
+    const float v = 0.2126f * *(const float *)(state + 0x268) + 0.7152f * *(const float *)(state + 0x2f8) + 0.0722f * *(const float *)(state + 0x388);
+    return v >= 0.0f && v < 1000.0f ? v : -1.0f;
+}
+/* The brighter it is, the less a flashlight shows. `close` is for what it does near the gun, `beam` for its plain beam, which
+ * only sunlight drowns. In full sun a faint hotspot is left. */
+static float cube_fall(float x, float half, float least) { const float q = x / half, v = 1.0f / (1.0f + q * q * q); return root(root(v > least ? v : least)); } /* the roots: a quarter as many stops */
+#define EYES 0.18f /* seconds; most of the way in half a second */
+static void dim(struct held *h, int object, float dt, int fresh)
+{
+    const float v = light_around(object);
+    if (!(h->close > 0.0f)) { h->close = h->beam = 1.0f; fresh = 1; }
+    if (v < 0.0f) return; /* as it was */
+    g_around = (int)(v * 100.0f + 0.5f);
+    const float k = fresh ? 1.0f : dt / (EYES + dt);
+    h->close += (cube_fall(v, 0.35f, 0.003f) - h->close) * k;
+    h->beam += (cube_fall(v, 1.1f, 0.15f) - h->beam) * k;
+}
 #define LAG 0.045f          /* seconds */
 #define LAG_COS 0.99813480f /* the helmet's beam is never more than 3.5 degrees behind the eyes */
 #define LAG_SIN 0.06104854f
@@ -535,6 +580,7 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
     if (power != h->power) h->falling = power < h->power;
     h->power = power;
     const int mode = g_mode[player];
+    dim(h, owner, dt, !(h->spot > 0.004f)); /* at once while the light is off */
     h->helmet = fade(h->helmet, power, h->falling, mode & HELMET, dt);
     h->spot = fade(h->spot, power, h->falling, mode & GUN, dt);
     /* The helmet follows the eyes a moment late. */
@@ -555,9 +601,9 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
             where[i] = at[i] + ahead[i] * place[0] + left[i] * place[1] + up[i] * place[2];
             out[i] = ahead[i] * way[0] + left[i] * way[1] + up[i] * way[2];
         }
-        add_cone(list, where, out, &k_core, scale * h->spot);
-        add_cone(list, where, out, &k_spill, scale * h->spot);
-        add_cone(list, where, out, &k_close, scale * h->spot);
+        add_cone(list, where, out, &k_core, scale * h->spot * h->beam);
+        add_cone(list, where, out, &k_spill, scale * h->spot * h->close);
+        add_cone(list, where, out, &k_close, scale * h->spot * h->close);
         g_spot_drawn++;
     }
     return 1;
@@ -627,7 +673,6 @@ static void light_button(u32 player, int tick, u32 *flags, int unit_index, const
 }
 /* ---- the assault rifle's pause after its first bullet ----
  * Only this device's own trigger is touched, before the game reads it, so co-op, system link and films stay in step. */
-static const char *object_memory(const char *headers, int object) { return tag_memory(*(const u32 *)(headers + (u64)(object & 0xffff) * 16 + 12)); }
 __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 player)
 {
     enum { UP, FIRST, PAUSE, AUTO };
@@ -712,6 +757,7 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
         put(row->hint, sizeof row->hint, ", last press "); put(row->hint, sizeof row->hint, g_presses == TAPPED ? "tap" : g_presses == HELD ? "hold" : "none");
         put(row->hint, sizeof row->hint, ", helmet drawn "); put_int(row->hint, sizeof row->hint, g_helmet_drawn > 999999 ? 999999 : g_helmet_drawn);
         put(row->hint, sizeof row->hint, ", spot drawn "); put_int(row->hint, sizeof row->hint, g_spot_drawn > 999999 ? 999999 : g_spot_drawn);
+        if (g_around >= 0) { put(row->hint, sizeof row->hint, ", light here "); put_int(row->hint, sizeof row->hint, g_around); }
         put(row->hint, sizeof row->hint, ", on gun "); put_int(row->hint, sizeof row->hint, g_spot_by_gun > 999999 ? 999999 : g_spot_by_gun);
     }
     if (r == GUNS && focused) {
@@ -799,6 +845,107 @@ __attribute__((visibility("hidden"))) int tab_pressed(int name, int valid, int e
     step_row(k_ours[name - ID_TITLE], event == TAB_RIGHT ? 1 : -1, k_ours[name - ID_TITLE] >= TAP);
     return 1;
 }
+/* ---- more rows on a page, and Exit Game in the main menu ----
+ * A list has as many slots as its tag; the rest scrolls. The game adds one to its Settings list for Reset PC Defaults; this
+ * is that routine, for any list and number. */
+enum { ITEM = 5, LIST = 7, ROWS = 10, MENU_ROWS = 7, MAIN_MENU = 0x10080, CONTROLS_SCREEN = 0x10092, LEAVE_GAME = 0x106 };
+typedef char *(*create_fn)(void *, const void *);
+typedef void (*start_fn)(void *, const void *);
+typedef const char *(*look_fn)(void *);
+static void add_slots(char *list, int want)
+{
+    char *(*const sibling)(void *) = (char *(*)(void *))(g_base + 0x9c7b10); /* the widget a link leads to */
+    if (!list) return;
+    const int count = *(const int *)(list + 0x138), skin = *(const int *)(list + 0x130);
+    const u32 rows = *(const u32 *)(list + 0x13c);
+    int have = 0;
+    for (char *w = sibling(list + 0x28); w; w = sibling(w + 0x40)) have += *(const int *)(w + 8) == ITEM;
+    if (count < 2 || have != count || !rows || skin == -1) return;
+    char *screen = ((char *(*)(void *))(g_base + 0x9c8e74))(list);
+    const char *look = tag_get((u32)skin & 0xffff), *last = tag_memory(rows) + 0x30 * (count - 1);
+    if (!screen || !look) return;
+    for (int i = count; i < want; i++) {
+        short row[0x18];
+        for (int k = 0; k < 0x18; k++) row[k] = ((const short *)last)[k];
+        for (int k = 6; k < 14; k += 4) { /* its place for wide and for square screens: top, left, bottom, right */
+            const short pitch = (short)((row[k] - ((const short *)(last - 0x30))[k]) * (i - count + 1));
+            row[k] += pitch;
+            if (row[k + 2]) row[k + 2] += pitch;
+        }
+        char *item = METHOD(screen, 0xa8, create_fn)(screen, row);
+        if (!item) return;
+        ((void (*)(void *, void *))(g_base + 0x9caae8))(list, item);
+        *(int *)(item + 0x130) = i;
+        METHOD(item, 0x108, start_fn)(item, row);
+        const char *core = METHOD(item, 0x48, look_fn)(item);
+        ((void (*)(void *, const void *, int, int))(g_base + 0x9ca204))(item, look, *(const int *)(item + 0x128), *(const short *)(core + 0xc));
+    }
+}
+static char *list_of(void *screen, int name) { return ((char *(*)(void *, int, int))(g_base + 0x9cf3a8))(screen, LIST, name); }
+/* The help under the list starts where row 8 goes, so on this screen it moves down by the rows added. */
+static int make_room(void) /* 0: it could not be moved, so there is no room for more rows */
+{
+    const int index = ((int (*)(int))(g_base + 0xac24bc))(CONTROLS_SCREEN);
+    const char *screen = index == -1 ? 0 : tag_get((u32)index & 0xffff);
+    if (!screen) return 0;
+    int moved = 0;
+    const int groups = *(const int *)(screen + 0x5c);
+    const u32 at = *(const u32 *)(screen + 0x60);
+    for (int i = 0; at && groups < 32 && i < groups; i++) {
+        const char *group = tag_memory(at) + 0x6c * i;
+        const u32 text = *(const u32 *)(group + 0x4c);
+        if (*(const int *)(group + 0x48) != 1 || !text) continue;
+        char *t = (char *)tag_memory(text);
+        const int model = *(const int *)(t + 0xc);
+        const char *base = model == -1 ? 0 : tag_get((u32)model & 0xffff);
+        const short *from = base ? (const short *)(base + 0xc) : 0;
+        short *place = (short *)(t + 0x1c);
+        if (!from || from[0] != 262 || from[1] != 44) continue; /* not it */
+        if (place[0] == from[0] + 25 * (ROWS - 7)) { moved = 1; continue; } /* done on an earlier visit */
+        if (place[0] || place[1] || place[2] || place[3]) continue;
+        /* the game keeps its map data read-only */
+        if (mprotect((void *)((u64)place & ~0x3fffull), 0x4000, 3) || mprotect((void *)((u64)(place + 3) & ~0x3fffull), 0x4000, 3)) return 0;
+        moved = 1;
+        place[0] = from[0] + 25 * (ROWS - 7); place[1] = from[1]; place[2] = from[2]; place[3] = from[3];
+    }
+    return moved;
+}
+static void *g_menus[6];
+static int g_room; /* the rows a settings page can show */
+static void page_load(void *screen) { g_room = make_room() ? ROWS : 7; ((void (*)(void *))g_menus[0])(screen); }
+static void page_setup(void *screen) { add_slots(list_of(screen, ITEMS), g_room); ((void (*)(void *))g_menus[1])(screen); }
+static void controls_load(void *screen) { g_room = make_room() ? ROWS : 7; ((void (*)(void *))g_menus[2])(screen); }
+static void controls_setup(void *screen) { add_slots(list_of(screen, ITEMS), g_room); ((void (*)(void *))g_menus[3])(screen); }
+/* The main menu has a last entry for leaving, which the released game switches off; patch.py leaves it on. Choosing it fades
+ * the menu out and notes the time; the Java side waits for that and closes the app. */
+static void main_setup(void *screen) { add_slots(list_of(screen, MAIN_MENU), MENU_ROWS); ((void (*)(void *))g_menus[4])(screen); }
+static int main_text(void *screen, int id, unsigned short *out)
+{
+    if (id != LEAVE_GAME) return ((int (*)(void *, int, unsigned short *))g_menus[5])(screen, id, out);
+    const char *text = "EXIT GAME";
+    for (int i = 0; ; i++) { out[i] = (u8)text[i]; if (!text[i]) return 1; }
+}
+__attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tuning_leaving(void **env, void *cls)
+{
+    static int ready;
+    const int since = g_base ? *(const volatile int *)(g_base + 0x14bcc94) : 0;
+    if (since == -1) ready = 1; /* the menus have started */
+    return ready && since != -1 && since != 0;
+}
+static int extend_menus(void)
+{
+    static const struct { u32 slot, original; } k[6] = {
+        { 0x1263680, 0xfe86d4 }, { 0x1263678, 0xfe8074 }, { 0x1252ac0, 0x9c27d0 }, { 0x1252ab8, 0xa8c374 },
+        { 0x1251448, 0x9c3e08 }, { 0x1251428, 0x9c3ab8 } };
+    void *const mine[6] = { page_load, page_setup, controls_load, controls_setup, main_setup, main_text };
+    for (int i = 0; i < 6; i++) if (*(char **)(g_base + k[i].slot) != g_base + k[i].original &&
+                                    *(void **)(g_base + k[i].slot) != mine[i]) return 0;
+    if (mprotect(g_base + 0x1250000, 0x4000, 3) || mprotect(g_base + 0x1260000, 0x4000, 3)) return 0;
+    for (int i = 0; i < 6; i++) { g_menus[i] = g_base + k[i].original; *(void *volatile *)(g_base + k[i].slot) = mine[i]; }
+    mprotect(g_base + 0x1250000, 0x4000, 1);
+    mprotect(g_base + 0x1260000, 0x4000, 1);
+    return 1;
+}
 /* These functions are only reached through their classes' method tables, so the tables get ours instead. */
 static int extend_controls(void)
 {
@@ -845,6 +992,7 @@ int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void
     publish();
     g_hooks[0] = hook_count; g_hooks[1] = hook_read; g_hooks[2] = hook_change; g_hooks[3] = hook_loop; g_hooks[4] = hook_cap; g_hooks[5] = hook_tab; g_hooks[6] = hook_fire; g_hooks[7] = hook_mix; g_hooks[8] = hook_simple;
     __atomic_store_n(&g_pad->hooks, (void *const *)g_hooks, __ATOMIC_RELEASE);
+    if (!extend_menus()) __android_log_write(5, "Halo3Tuning", "Menu rows not added");
     if (!extend_controls()) { __android_log_write(5, "Halo3Tuning", "Game Controls rows not added"); return 4; }
     return 0;
 }

@@ -1,6 +1,7 @@
 package io.github.summers_aaron.halo3;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
@@ -24,6 +25,7 @@ public final class Tuning {
 
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
     private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
+    static native boolean leaving();
     private static File file(Context c) { return new File(c.getFilesDir(), "tuning.properties"); }
     // Kept as a percentage, 100 to 1000; steps between whole multiples come from earlier builds.
     private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 200, 100, 1000) + 50) / 100 * 100)); }
@@ -84,8 +86,31 @@ public final class Tuning {
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p));
+            if (result == 0 || result == 4) watch(a);
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
+    }
+
+    /** Exit Game in the main menu: let it fade, then close the game and the launcher under it, and take both off the recents. */
+    private static void watch(final Activity a) {
+        Thread t = new Thread("Halo3Exit") {
+            @Override public void run() {
+                try {
+                    while (!leaving()) sleep(150);
+                    sleep(600);
+                    ActivityManager all = (ActivityManager)a.getSystemService(Context.ACTIVITY_SERVICE);
+                    for (ActivityManager.AppTask task : all.getAppTasks()) task.finishAndRemoveTask();
+                    sleep(1000); // the game saves and shuts its window when its screen closes
+                    int me = android.os.Process.myPid();
+                    List<ActivityManager.RunningAppProcessInfo> ours = all.getRunningAppProcesses();
+                    if (ours != null) for (ActivityManager.RunningAppProcessInfo p : ours)
+                        if (p.pid != me && p.uid == android.os.Process.myUid()) android.os.Process.killProcess(p.pid);
+                    android.os.Process.killProcess(me);
+                } catch (InterruptedException | RuntimeException e) { Log.e("Halo3Tuning", "Could not close", e); }
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Called by the launcher's Settings dialog. */
