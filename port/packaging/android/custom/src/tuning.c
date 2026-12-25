@@ -2038,6 +2038,16 @@ static void copy_string(void **env, void *s, char *out, u64 cap)
     put(out, cap, p);
     ((void (*)(void *, void *, const char *))f[170])(env, s, p);
 }
+/* A newer release of the mod, for the game's own banner in the menus. The game's check (0x1162cf4) looks at the original project
+ * and is switched off by Tuning.start, but still shows what is waiting here, once: 0x1356f14 is set last. */
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_offer(void **env, void *cls, void *tag)
+{
+    if (!g_base) return;
+    int *const waiting = (int *)(g_base + 0x1356f14);
+    if (__atomic_load_n(waiting, __ATOMIC_ACQUIRE)) return;
+    copy_string(env, tag, g_base + 0x1356f18, 48);
+    if (g_base[0x1356f18]) __atomic_store_n(waiting, 1, __ATOMIC_RELEASE);
+}
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)

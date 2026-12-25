@@ -26,6 +26,7 @@ public final class Tuning {
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
     static native boolean back();
+    static native void offer(String version);
 
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
     private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
@@ -85,6 +86,8 @@ public final class Tuning {
             // The game's own switch for its opening movie. Read before the game starts, so set it first.
             Os.setenv("HALO3_SKIP_INTRO", "" + value(load(own(a)), "skipintro", 0, 0, 1), true);
         } catch (Throwable t) { Log.e("Halo3Tuning", "The intro will play", t); }
+        try { Os.setenv("HALO3_UPDATE_CHECK", "0", true); } // the game's own check looks at the original project; see news()
+        catch (Throwable t) { Log.e("Halo3Tuning", "The original project's updates will show", t); }
         try {
             Properties p = load(file(a));
             int l = value(p, "left", 5, 0, MAX_DEAD_ZONE), r = value(p, "right", 5, 0, MAX_DEAD_ZONE);
@@ -96,9 +99,26 @@ public final class Tuning {
             System.loadLibrary("halo3tuning");
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
-            if (result == 0 || result == 4) watch(a);
+            if (result == 0 || result == 4) { watch(a); news(a); }
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
+    }
+
+    /** The launcher's update check, for those who skip the launcher: the main menu's banner tells of a newer release. */
+    private static void news(Activity a) {
+        final Context app = a.getApplicationContext();
+        Thread t = new Thread("Halo3News") {
+            @Override public void run() {
+                try {
+                    Updates u = new Updates(app);
+                    boolean pre = u.includePrereleases();
+                    Release r = new Release(Release.text(Release.url(u.endpoint())), pre);
+                    if (r.apk != null && Release.newer(r.tag, u.version, pre)) offer(r.tag);
+                } catch (Throwable e) { Log.i("Halo3Tuning", "No news of updates: " + e); } // offline, or nothing released yet
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Exit Game in the main menu: let it fade, then close the game and the launcher under it, and take both off the recents. */

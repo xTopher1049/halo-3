@@ -27,8 +27,11 @@ clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wa
 clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
 ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 --hash-style=both -s -o libhalo3tuning.so tuning.o cap.o libdl.so liblog.so libc.so
 # java
-mkdir cls jstub; printf "package io.github.summers_aaron.halo3; final class GameIni { GameIni(java.io.File f) throws java.io.IOException {} String get(String a, String b, String c) { return c; } }" > jstub/GameIni.java; javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" jstub/GameIni.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io >/dev/null
-rm -f cls/io/github/summers_aaron/halo3/GameIni.class; dalvik-exchange --dex --min-sdk-version=26 --output=classes2.dex cls
+mkdir cls jstub; printf "package io.github.summers_aaron.halo3; final class GameIni { GameIni(java.io.File f) throws java.io.IOException {} String get(String a, String b, String c) { return c; } }" > jstub/GameIni.java
+printf 'package io.github.summers_aaron.halo3; final class Updates { final String version = null; Updates(android.content.Context c) {} String endpoint() throws java.io.IOException { return null; } boolean includePrereleases() { return false; } }' > jstub/Updates.java
+printf 'package io.github.summers_aaron.halo3; final class Release { static final class Asset {} String tag; Asset apk; Release(String s, boolean b) throws java.io.IOException {} static java.net.URL url(String s) throws java.io.IOException { return null; } static String text(java.net.URL u) throws java.io.IOException { return null; } static boolean newer(String a, String b, boolean c) { return false; } }' > jstub/Release.java
+javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" jstub/*.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io >/dev/null
+rm -f cls/io/github/summers_aaron/halo3/{GameIni,Updates,Release,'Release$Asset'}.class; dalvik-exchange --dex --min-sdk-version=26 --output=classes2.dex cls
 # launcher hooks
 apktool d -r -f -o s "$in" >/dev/null 2>&1
 python3 - <<'P'
@@ -53,6 +56,25 @@ L='Lio/github/summers_aaron/halo3/Halo3LauncherActivity;->'; B='\n    invoke-sta
 a='    invoke-virtual {p0, p1}, '+L+'startActivity(Landroid/content/Intent;)V\n'; put(a,'    invoke-static {p0, p1}, '+T+'launch(Landroid/app/Activity;Landroid/content/Intent;)V\n')
 i=s.index('.method protected onCreate('); a='    invoke-direct {p0}, '+L+'layout()V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onCreate('):i]; s=s[:i]+B+s[i:]
 i=s.index('.method protected onNewIntent('); a='    invoke-virtual {p0, p1}, '+L+'setIntent(Landroid/content/Intent;)V\n'; i=s.index(a,i)+len(a); assert '.end method' not in s[s.index('.method protected onNewIntent('):i]; s=s[:i]+B+s[i:]
+open(f,'w').write(s)
+# saving the launcher's settings also saves the update address: the original project's gives way to ours
+f=d+'Updates.smali'; s=open(f).read()
+i=s.index('.method endpoint()'); j=s.index('.end method',i); m=s[i:j]; a='    move-result-object v0\n\n    return-object v0\n'; assert m.count(a)==1
+m=m.replace(a,'''    move-result-object v0
+
+    const-string v2, "/summers-aaron/halo-3/"
+
+    invoke-virtual {v0, v2}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+
+    move-result v2
+
+    if-eqz v2, :ours
+
+    move-object v0, v1
+
+    :ours
+    return-object v0
+'''); s=s[:i]+m+s[j:]
 open(f,'w').write(s)
 f=d+'Halo3GameActivity.smali'; s=open(f).read()
 i=one(s,'    invoke-super {p0, p1}, Landroid/app/NativeActivity;->onCreate(')

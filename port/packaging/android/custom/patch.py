@@ -4,6 +4,8 @@ import sys,struct,zipfile,zlib,hashlib
 src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
+MOD='1' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
+REPO='xTopher1049/Halo3-TophersMod' # where the launcher looks for updates
 def patch_so(b):
     assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'
     b=bytearray(b); T=0x4000
@@ -88,6 +90,7 @@ def manifest(x):
     if x==OLD: return NEW
     if x.startswith('.Halo3') or x in('.InstallResultActivity','.PrewarmService'): return OLD+x
     if x=='Halo 3': return "Halo3 - Topher's Mod"
+    if x=='v0.13.5': return x+'.'+MOD
     return x
 
 zi=zipfile.ZipFile(src); out=open(dst,'wb'); cd=b''; cnt=0
@@ -97,6 +100,7 @@ for name,ctype,d in items:
     if d is None: d=zi.read(name)
     if name=='classes.dex': d=dex
     if name.endswith('/libhalo3.so'): d=patch_so(d)
+    elif name=='assets/update-url.txt': assert d.count(b'summers-aaron/halo-3')==1; d=d.replace(b'summers-aaron/halo-3',REPO.encode())
     elif name=='AndroidManifest.xml': d=patch_xml(d,manifest)
     elif name=='res/xml/shortcuts.xml': d=patch_xml(d,lambda x:NEW if x==OLD else x)
     elif name=='resources.arsc': d=patch_xml(d,lambda x:'Launcher Settings' if x=='Setup & Updates' else x,12)

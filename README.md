@@ -6,6 +6,10 @@ It is built on the official Android v0.13.5 app, and installs next to it. The Li
 
 This is an unofficial fan project. All credit for the port itself goes to the [original project](https://github.com/summers-aaron/halo-3). Its page covers everything about the port: what it does, how to set it up, the Linux and Windows versions, and how to build it.
 
+## Download
+
+Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-TophersMod/releases/latest) and install it on your Android device. That is all you need besides your own Halo 3 disc; the setup screen imports it. Later versions show up in the launcher and in the main menu.
+
 ## What the mod adds
 
 ### Aiming down sights
@@ -37,11 +41,12 @@ This is an unofficial fan project. All credit for the port itself goes to the [o
 - Exit Game in the main menu, and "Really exit?" on B or Back.
 - Yes is highlighted first for End Game and Save and Quit.
 - Settings pages show 10 rows instead of 7.
+- Updates come from this repository.
 - Skip the intro videos, or go straight into the game past the launcher.
 
 ### Playing together
 Everyone should run this same version and use the same Aim Style.
 
-## Building the mod
+## Building it yourself
 
-The source and the steps are in [`port/packaging/android/custom`](port/packaging/android/custom/README.md). You need the official v0.13.5 APK and a signing key of your own.
+Only for those who want to change the mod; to play, use the download above. The source and the steps are in [`port/packaging/android/custom`](port/packaging/android/custom/README.md).

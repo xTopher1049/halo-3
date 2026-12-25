@@ -38,6 +38,11 @@ Needs `clang`, `lld`, `llvm-objcopy`, `llvm-nm`, `apktool`, `dalvik-exchange`, `
 
 Never commit the key. An app only updates over one signed with the same key.
 
+## Releasing
+
+The launcher looks for updates in the releases of the repository named in `patch.py` (`REPO`). For each release, raise `MOD` there,
+build, and publish a release whose tag is the app's version, such as `v0.13.5.2`, with the APK attached.
+
 ## Files
 
 - `patch.py`: applies the changes to the APK
