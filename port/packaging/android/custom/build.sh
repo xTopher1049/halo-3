@@ -21,11 +21,12 @@ llvm-objcopy-18 -O binary -j .text more.elf more.bin 2>/dev/null || llvm-objcopy
 llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
+clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fvisibility=hidden -DPORT_MS_ABI= -c "$here/src/xma_decoder.c" -o xma.o
 stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
 stub libc.so open read pread write close rename mprotect malloc free memset memcpy clock_gettime
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wall -fvisibility=hidden -c "$here/src/tuning.c" -o tuning.o
 clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
-ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 --hash-style=both -s -o libhalo3tuning.so tuning.o cap.o libdl.so liblog.so libc.so
+ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 --hash-style=both -s -o libhalo3tuning.so tuning.o xma.o cap.o libdl.so liblog.so libc.so
 # java
 mkdir cls jstub; printf "package io.github.summers_aaron.halo3; final class GameIni { GameIni(java.io.File f) throws java.io.IOException {} String get(String a, String b, String c) { return c; } }" > jstub/GameIni.java
 printf 'package io.github.summers_aaron.halo3; final class Updates { final String version = null; Updates(android.content.Context c) {} String endpoint() throws java.io.IOException { return null; } boolean includePrereleases() { return false; } }' > jstub/Updates.java

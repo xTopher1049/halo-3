@@ -1,11 +1,13 @@
 /* Player settings for the patched 0.13.5 build: stick dead zones, field of view, weapon size and gun volume.
  * Adds rows to the game's Graphics, Audio & Network and Game Controls pages and raises gun sounds past their cap. */
 #include "tables.h"
+#define PORT_MS_ABI
+#include "xma_decoder.h"
 typedef unsigned long u64; typedef unsigned int u32; typedef unsigned char u8;
 extern void *dlopen(const char*,int); extern void *dlsym(void*,const char*);
 extern int open(const char*,int,...); extern long read(int,void*,u64); extern long pread(int,void*,u64,long);
 extern long write(int,const void*,u64); extern int close(int); extern int rename(const char*,const char*);
-extern int mprotect(void*,u64,int); extern int clock_gettime(int,long*); extern void *memset(void*,int,u64);
+extern int mprotect(void*,u64,int); extern int clock_gettime(int,long*); extern void *memset(void*,int,u64); extern void *memcpy(void*,const void*,u64);
 extern void *malloc(u64); extern void free(void*); extern int __android_log_write(int,const char*,const char*);
 
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
@@ -356,6 +358,132 @@ static float game_falloff(const char *sound_tag, float d, float *range)
     low = low > 0.0001f ? low : 0.0001f;
     return x <= low ? 1.0f : x >= high ? 0.0f : low / x * (high - x) / (high - low);
 }
+/* ---- the rattle of a sprinter's gear ----
+ * Every step of a sprinter also shakes something loose: ammunition in a belt, a holstered pistol, a bit of metal, at random. The
+ * three recordings are the game's own, but a level only has them at hand in some of its parts, if at all. All levels share the
+ * file they are in, shared.map, so `rattle_load` takes them from there, once, on a thread of its own, and cuts them up. A clip is
+ * mixed into the samples of the footstep it goes with, so it comes from the same place and fades with the same distance. */
+enum { CLIPS = 40, CLIP = 15876 }; /* samples of 44100 a second: 0.36 s */
+static struct { short *pcm; int count; float gain; } g_clip[CLIPS];
+static int g_clip_from[3], g_clip_to[3]; /* of each kind */
+static volatile int g_clips;             /* kinds that are there; set last */
+#define RATTLE 0.00083f /* loudness of a clip, squared and over time, for a fifth of that of a footstep on the disc */
+static const struct { u32 at, sign[4]; int channels, cut, parts; struct { u32 at, bytes; } part[5]; } k_rattle[3] = {
+    /* sound\weapons\chain_gun\ammo_rattle: long, cut into one clip after the other */
+    { 0xa53e000, { 0x34000100, 0x07b9fc03, 0x800016d4, 0x731751ae }, 1, 1, 2, { { 0, 0xb000 }, { 0xb000, 0xb000 } } },
+    /* sound\characters\elite\pistol_rattle */
+    { 0x7c56000, { 0x40000100, 0x0559fc03, 0x80001534, 0x731749bb }, 1, 0, 5, { { 0, 0x1000 }, { 0x1000, 0x1800 }, { 0x2800, 0x1000 },
+        { 0x3800, 0x1800 }, { 0x5000, 0x1000 } } },
+    /* sound\materials\hard\metal_thin\hum_object_rattly_small */
+    { 0x8af4000, { 0x38000100, 0x09a7fc01, 0xc0010203, 0x0a051cc5 }, 2, 0, 5, { { 0, 0x3800 }, { 0x3800, 0x3800 }, { 0x7000, 0x3000 },
+        { 0xa000, 0x4800 }, { 0xe800, 0x4800 } } } };
+static float clip_shape(int i) /* in at once, out over the clip; ends at nothing */
+{
+    float g = i < 529 ? (float)i / 529.0f : i < 4498 ? 1.0f : exp_2((float)(4498 - i) * (1.442695f / 2940.0f));
+    if (i > CLIP - 1200) g *= (float)(CLIP - i) / 1200.0f;
+    return g;
+}
+static void clip_add(const float *x, int count, int *clips)
+{
+    float sum = 0.0f, top = 0.0f;
+    if (count > CLIP) count = CLIP;
+    if (*clips >= CLIPS || count < 2000) return;
+    for (int i = 0; i < count; i++) {
+        const float v = x[i] * clip_shape(i), a = v < 0.0f ? -v : v;
+        sum += v * v;
+        if (a > top) top = a;
+    }
+    if (sum < 0.1f) return; /* next to silent */
+    short *const pcm = malloc((u64)count * 2);
+    if (!pcm) return;
+    for (int i = 0; i < count; i++) pcm[i] = (short)(x[i] * clip_shape(i) / top * 32000.0f * (i > count - 200 ? (float)(count - i) / 200.0f : 1.0f));
+    float gain = root(RATTLE * 44100.0f / sum);
+    if (gain * top > 0.9f) gain = 0.9f / top; /* as loud as a footstep's own peak at most */
+    g_clip[*clips].pcm = pcm; g_clip[*clips].count = count; g_clip[*clips].gain = gain * top / 32000.0f;
+    ++*clips;
+}
+static int open_shared(void)
+{
+    char path[1024];
+    for (const char *p = g_maps; *p;) {
+        const char *e = p; while (*e && *e != '\n') e++;
+        const u64 length = (u64)(e - p);
+        if (length > 11 && length < sizeof path && starts(e - 11, e, "/shared.map")) {
+            memcpy(path, p, length); path[length] = 0;
+            const int fd = open(path, 0);
+            if (fd >= 0) return fd;
+        }
+        p = *e ? e + 1 : e;
+    }
+    return -1;
+}
+static int signed_so(const char *p, const u32 *sign) { return be(p, 0) == sign[0] && be(p, 4) == sign[1] && be(p, 8) == sign[2] && be(p, 12) == sign[3]; }
+/* Where the recordings are: always the same place on the disc this was made with, else looked for. */
+static int rattle_find(int fd, long at[3])
+{
+    char head[16];
+    int found = 0;
+    for (int k = 0; k < 3; k++) { at[k] = read_all(fd, head, 16, (long)k_rattle[k].at) && signed_so(head, k_rattle[k].sign) ? (long)k_rattle[k].at : -1; found += at[k] >= 0; }
+    if (found == 3) return 3;
+    enum { PIECE = 0x100000 };
+    char *const piece = malloc(PIECE);
+    for (long o = 0; piece && found < 3; o += PIECE) {
+        const long n = pread(fd, piece, PIECE, o);
+        if (n <= 0) break;
+        for (long i = 0; i + 16 <= n; i += 0x800) for (int k = 0; k < 3; k++) if (at[k] < 0 && signed_so(piece + i, k_rattle[k].sign)) { at[k] = o + i; found++; }
+        if (n < PIECE) o += (n & ~0x7ffl) - PIECE; /* a short read: go on from there */
+        if (n < 0x800) break;
+    }
+    free(piece);
+    return found;
+}
+static void rattle_load(void)
+{
+    long at[3];
+    int clips = 0, kinds = 0;
+    const int fd = open_shared();
+    if (fd < 0) { __android_log_write(5, "Halo3Tuning", "No shared.map: no rattle while sprinting"); return; }
+    if (rattle_find(fd, at)) {
+        char *const memory = malloc(xma_decoder_size() + 16), *const data = malloc(0x10000);
+        unsigned char *const frame = malloc(XMA_FRAME_BUFFER_BYTES);
+        float *const all = malloc((u64)(CLIP + 1024) * 4), out[2 * XMA_SAMPLES_PER_FRAME];
+        xma_decoder *const decoder = (xma_decoder *)(((u64)memory + 15) & ~15ull);
+        for (int k = 0; memory && data && frame && all && k < 3; k++) {
+            const int first = clips;
+            for (int p = 0; at[k] >= 0 && p < k_rattle[k].parts; p++) {
+                xma_cursor cursor;
+                const u32 bytes = k_rattle[k].part[p].bytes;
+                int have = -576, whole = 0; /* what a decoder is behind, and the first 9 ms, for a softer start */
+                if (!read_all(fd, data, bytes, at[k] + (long)k_rattle[k].part[p].at) || !xma_decoder_init(decoder, 44100, (unsigned)k_rattle[k].channels)) break;
+                xma_cursor_init(&cursor, data, bytes, 0);
+                while (!whole) {
+                    const unsigned bits = xma_cursor_next_frame(&cursor, frame);
+                    if (!bits) break;
+                    xma_decoder_decode_frame(decoder, frame, bits, out);
+                    for (int i = 0; i < (int)XMA_SAMPLES_PER_FRAME && !whole; i++, have++) {
+                        if (have < 0) continue;
+                        all[have] = k_rattle[k].channels > 1 ? 0.5f * (out[i] + out[XMA_SAMPLES_PER_FRAME + i]) : out[i];
+                        if (have == CLIP - 1) { clip_add(all, CLIP, &clips); have = -1; whole = !k_rattle[k].cut; }
+                    }
+                }
+                if (have > 0) clip_add(all, have, &clips);
+            }
+            if (clips > first) { g_clip_from[kinds] = first; g_clip_to[kinds] = clips; kinds++; }
+        }
+        free(all); free(frame); free(data); free(memory);
+    }
+    close(fd);
+    __atomic_store_n(&g_clips, kinds, __ATOMIC_RELEASE);
+    char line[80] = "rattle clips ";
+    put_int(line, sizeof line, clips);
+    __android_log_write(4, "Halo3Tuning", line);
+}
+static u32 chance(void) /* on the mixer's thread */
+{
+    static u32 x = 2463534242u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return x;
+}
 /* A sprinter's footsteps are 20% louder, for everybody who hears them. The player's own name the character that makes them; any
  * other step is only a place in the world, so there it is one within 2.7 m of where a sprinting player was just now (kept by
  * sprint_scale). That is settled when the step is first heard, and holds until it has died away. */
@@ -363,27 +491,32 @@ static float game_falloff(const char *sound_tag, float d, float *range)
 static struct { volatile float at[3]; volatile double when; } g_runner[16];
 static struct { const char *volatile hands; volatile float more, low; volatile int pistol; } g_bob[4];
 static double now(void);
-static float step_db(const char *sound, u32 tag)
+static float step_db(const char *sound, u32 tag, int *rattles)
 {
-    static struct { u32 play; float db; } heard[64];
+    static struct { u32 play; float db; int rattles; } heard[64];
+    static double last[20]; /* each runner's last rattle: a step may be more than one sound */
     static u32 next;
     const char *t = tag_get(tag);
     if (!t || t[2] != 18) return 0.0f; /* class unit_footsteps */
     const u32 play = ((u32)(u64)sound ^ (u32)*(const unsigned short *)sound << 16 ^ tag * 2654435761u) | 1u;
-    for (int i = 0; i < 64; i++) if (heard[i].play == play) return heard[i].db;
-    int fast = 0;
+    for (int i = 0; i < 64; i++) if (heard[i].play == play) { *rattles = heard[i].rattles; return heard[i].db; }
+    int fast = 0, who = -1;
     if (!(*(const u8 *)(sound + 0x23) >> 4)) {
         const int object = *(const int *)(sound + 0x10);
-        for (int i = 0; i < 4; i++) if (g_bob[i].low > 0.25f && (object == -1 || object == g_own[i][0])) fast = 1;
+        for (int i = 0; i < 4; i++) if (g_bob[i].low > 0.25f && (object == -1 || object == g_own[i][0])) { fast = 1; who = i; }
     } else if (g_value[SPRINT]) {
         const float *p = (const float *)(sound + 0x2c);
         const double time = now();
         for (int i = 0; i < 16; i++) {
             const float x = p[0] - g_runner[i].at[0], y = p[1] - g_runner[i].at[1], z = p[2] - g_runner[i].at[2];
-            if (time - g_runner[i].when < 0.25 && x * x + y * y + z * z < 0.81f) fast = 1;
+            if (time - g_runner[i].when < 0.25 && x * x + y * y + z * z < 0.81f) { fast = 1; who = 4 + i; }
         }
     }
     const u32 k = next++ & 63;
+    const double since = who < 0 ? 0.0 : now() - last[who];
+    heard[k].rattles = who >= 0 && (since > 0.15 || since < 0.0);
+    if (heard[k].rattles) last[who] = now();
+    *rattles = heard[k].rattles;
     heard[k].db = fast ? STEPS : 0.0f; heard[k].play = play;
     return heard[k].db;
 }
@@ -398,7 +531,7 @@ static float spiker_db(u32 tag)
     const int times = g_value[GUNS] / 100;
     return sound[2] != 4 && sound[2] != 15 ? more[0] : more[times < 1 ? 0 : times > 4 ? 3 : times - 1];
 }
-enum { NOT_GUN, MINE, NEAR, FAR, CLATTER };
+enum { NOT_GUN, MINE, NEAR, FAR, CLATTER, STEP };
 static struct source { volatile int kind; volatile u32 play; volatile float meters, level; } g_sources[256];
 /* Notes what a playing sound is, under the number of the mixer's voice that plays it. */
 static void note(const char *sound, int kind, float meters, float level)
@@ -423,7 +556,12 @@ __attribute__((visibility("hidden"))) float boosted(const char *sound, float dec
     const int v = g_value[GUNS], other = g_other[tag], gun = is_gun_sound(tag);
     const float spiker = spiker_db(tag);
     if (own_sound(sound) && is_handled(tag)) { const float up = k_db[v / 100 - 1]; note(sound, MINE, 0.0f, 1.0f); return decibels + spiker + (up < HANDLING ? up : HANDLING); }
-    if (!gun && !other) { note(sound, NOT_GUN, 0.0f, 1.0f); return decibels + spiker + step_db(sound, tag); }
+    if (!gun && !other) {
+        int rattles = 0;
+        const float db = step_db(sound, tag, &rattles);
+        note(sound, rattles ? STEP : NOT_GUN, 0.0f, 1.0f);
+        return decibels + spiker + db;
+    }
     if (other == CRACK || !g_value[DISTANT]) { note(sound, gun && other != CRACK ? MINE : NOT_GUN, 0.0f, 1.0f); return gun && other != CRACK ? decibels + spiker + k_db[v / 100 - 1] : decibels + spiker; }
     if (own_sound(sound)) { note(sound, MINE, 0.0f, 1.0f); return gun ? decibels + spiker + k_db[v / 100 - 1] : decibels; }
     const char *t = tag_get(tag);
@@ -457,6 +595,7 @@ enum { FRAMES = 256, SLOTS = 96 };
 struct passes { float a, b, c, d; };
 static struct slot { /* what a voice being worked on remembers from its last 256 samples */
     int voice; u32 play, used; float gain, tone; struct passes low[2], punch[2];
+    int clip; float at, pace, much; /* of a rattle: which, how far in, how fast and how loud */
 } g_slots[SLOTS];
 static u32 g_clock;
 static struct slot *slot_for(int voice, u32 play)
@@ -623,6 +762,35 @@ static void from_afar(char *voice, float *mix, int channels, int index, const st
     g_roll.ring = 480; /* 2.6 s */
     g_roll.to = *(const char *const *)sends;
 }
+/* `mix` already has the loudness of the footstep, distance and all; the clip gets the same, from `before` to `volume`. */
+static void rattle(float *mix, int channels, int index, u32 play, float before, float volume)
+{
+    static int last = -1;
+    const int kinds = __atomic_load_n(&g_clips, __ATOMIC_ACQUIRE);
+    if (!kinds) return;
+    struct slot *const s = slot_for(index, play);
+    if (s->gain < 0.0f) { /* a new step */
+        const int kind = (int)(chance() % (u32)kinds), from = g_clip_from[kind], count = g_clip_to[kind] - from;
+        s->clip = from + (int)(chance() % (u32)count);
+        if (s->clip == last && count > 1) s->clip = from + (s->clip - from + 1) % count;
+        last = s->clip;
+        s->pace = 44100.0f / 48000.0f * (0.93f + 0.14f * (float)(chance() & 1023) / 1023.0f);
+        s->much = 0.75f + 0.45f * (float)(chance() & 1023) / 1023.0f;
+        s->at = -44.1f * (15.0f + 30.0f * (float)(chance() & 1023) / 1023.0f); /* 15 to 45 ms after the foot */
+        s->gain = 0.0f;
+    }
+    const short *const pcm = g_clip[s->clip].pcm;
+    const float gain = g_clip[s->clip].gain * s->much, end = (float)(g_clip[s->clip].count - 3);
+    for (int i = 0; i < FRAMES; i++, s->at += s->pace) {
+        if (s->at < 1.0f) continue;
+        if (s->at >= end) return;
+        const int k = (int)s->at;
+        const float t = s->at - (float)k, a = pcm[k - 1], b = pcm[k], c = pcm[k + 1], d = pcm[k + 2];
+        const float v = b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+        const float g = gain * (before + (volume - before) * (float)(i + 1) / (float)FRAMES);
+        for (int c2 = 0; c2 < channels && c2 < 2; c2++) mix[c2 * FRAMES + i] += g * v;
+    }
+}
 __attribute__((visibility("hidden"))) void shape_voice(char *voice)
 {
     const float volume = *(const float *)(voice + 0x19f4), before = *(const float *)(voice + 0x19f8);
@@ -637,6 +805,7 @@ __attribute__((visibility("hidden"))) void shape_voice(char *voice)
     const struct source *const of = &g_sources[index];
     const int kind = __atomic_load_n(&of->kind, __ATOMIC_ACQUIRE);
     if (kind == NOT_GUN) return;
+    if (kind == STEP) { rattle(mix, channels, index, of->play, before, volume); return; }
     if (volume > 1.0f || before > 1.0f) bend(mix, FRAMES * channels);
     if (kind == MINE) return;
     from_afar(voice, mix, channels, index, of, kind);
@@ -1432,6 +1601,9 @@ static void sights(char *user, u32 player, int unit, const char *u, int seat, in
         *(u32 *)(user + 4) &= ~(1u << 11 | 1u << 19 | 1u << 23); /* there is no left gun to fire */
         *(float *)(user + 0x20) = 0.0f;
         *(unsigned short *)(user + 8) &= (unsigned short)~0x30u; /* nor one to pick up */
+        /* what is in reach was just looked up (its kind at 0x2c, 1 or 9 for a gun; 1, 2, 4, 8: pick up, swap, the same for the left
+         * hand). Without the last two there is no "hold to dual wield", nor the hint that teaches it. */
+        if (*(const unsigned short *)(user + 0x2c) == 1 || *(const unsigned short *)(user + 0x2c) == 9) user[0x2e] &= 3;
         const int trigger = (button[DO_FIRE] ^ 1) & 1, scopes = tag ? *(const short *)(tag + 0x33e) : 0;
         const int far = pull_of(pad, trigger), clicked = button[DO_ZOOM] < 16 && input[12 * button[DO_ZOOM] + 2];
         if (far > 12 && far < 243) gradual[pad] = 1;
@@ -2037,6 +2209,12 @@ static void copy_string(void **env, void *s, char *out, u64 cap)
     if (!p) return;
     put(out, cap, p);
     ((void (*)(void *, void *, const char *))f[170])(env, s, p);
+}
+/* Called once the settings are in, on a thread of its own. */
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_prepare(void **env, void *cls)
+{
+    static u8 once;
+    if (g_base && !__atomic_test_and_set(&once, __ATOMIC_ACQ_REL)) rattle_load();
 }
 /* A newer release of the mod, for the game's own banner in the menus. The game's check (0x1162cf4) looks at the original project
  * and is switched off by Tuning.start, but still shows what is waiting here, once: 0x1356f14 is set last. */

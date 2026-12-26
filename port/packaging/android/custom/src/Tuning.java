@@ -27,6 +27,7 @@ public final class Tuning {
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
     static native boolean back();
     static native void offer(String version);
+    static native void prepare();
 
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
     private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
@@ -99,9 +100,20 @@ public final class Tuning {
             System.loadLibrary("halo3tuning");
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
-            if (result == 0 || result == 4) { watch(a); news(a); }
+            if (result == 0 || result == 4) { watch(a); news(a); sounds(); }
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
+    }
+
+    /** Reads what sprinting adds to the sound out of the game's files, while the game starts. */
+    private static void sounds() {
+        Thread t = new Thread("Halo3Sounds") {
+            @Override public void run() {
+                try { prepare(); } catch (Throwable e) { Log.w("Halo3Tuning", "No rattle while sprinting", e); }
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The launcher's update check, for those who skip the launcher: the main menu's banner tells of a newer release. */

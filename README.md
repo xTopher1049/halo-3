@@ -22,7 +22,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
 
 ### Movement and controls
-- **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view moves with each step, and footsteps get louder.
+- **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view moves with each step, footsteps get louder, and your gear rattles: loose ammo, a holstered pistol or a bit of metal, at random.
 - **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.

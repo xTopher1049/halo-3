@@ -4,7 +4,7 @@ import sys,struct,zipfile,zlib,hashlib
 src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
-MOD='1' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
+MOD='3' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
 REPO='xTopher1049/Halo3-TophersMod' # where the launcher looks for updates
 def patch_so(b):
     assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'

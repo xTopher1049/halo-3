@@ -49,4 +49,6 @@ build, and publish a release whose tag is the app's version, such as `v0.13.5.2`
 - `src/tuning.c`, `src/tables.h`: the settings and everything they do in the game
 - `src/stick.s`, `src/hooks.s`, `src/more.s`, `src/cap.s`: the small pieces that connect the game to `tuning.c`. Where `tuning.c`
   is not loaded, they do what the game did before
+- `src/xma_decoder.c`, `src/xma_decoder.h`, `src/wmapro_tables.h`: the port's own audio decoder, copied from `port/sdk/audio` (LGPL 2.1 or
+  later). It reads the rattle of a sprinter's gear from the player's own `shared.map`; no game audio is in the mod
 - `src/Tuning.java`: the launcher's side
