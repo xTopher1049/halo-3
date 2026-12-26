@@ -4,7 +4,7 @@ import sys,struct,zipfile,zlib,hashlib
 src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
-MOD='5' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
+MOD='6' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
 REPO='xTopher1049/Halo3-TophersMod' # where the launcher looks for updates
 def patch_so(b):
     assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'
@@ -45,6 +45,7 @@ def patch_so(b):
                         (0xad3bc0,0xbd411b44,'range'),(0xad9ff8,0x2d408742,'cone')): # how far it goes, and the spread of pellets
         assert w(va)==old,(hex(va),hex(w(va)))
         put(va,0x94000000|((MORE['more_'+name]-va)>>2&0x3ffffff))
+    assert w(0x11a271c)==0x97ff2145; put(0x11a271c,0x94000000|((MORE['more_rumble']-0x11a271c)>>2&0x3ffffff)) # the motors of a controller
     assert w(0xa24c98)==0x79c04901; put(0xa24c98,0x14000000|((MORE['more_choice']-0xa24c98)>>2&0x3ffffff)) # where some dialogs start
     # waits up to 100 ms were left out; now up to 20 (sound_delay leaves out the rest for anything but guns)
     assert w(0xe6b678)==0x7101969f; put(0xe6b678,0x7100569f)

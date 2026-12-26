@@ -16,13 +16,13 @@ ld.lld -o hooks.elf hooks.o -Ttext=0x9b8264 --defsym=pad=0x1362000 --defsym=f0=0
 llvm-objcopy-18 -O binary -j .text hooks.elf hooks.bin 2>/dev/null || llvm-objcopy -O binary -j .text hooks.elf hooks.bin
 # and the later ones, in the place of a function that nothing uses
 clang --target=aarch64-linux-android28 -c "$here/src/more.s" -o more.o
-ld.lld -o more.elf more.o -Ttext=0x7be95c --defsym=pad=0x1362000 --defsym=frame=0x7f00a8 --defsym=choice_back=0xa24c9c -e more_settle
+ld.lld -o more.elf more.o -Ttext=0x7be95c --defsym=pad=0x1362000 --defsym=frame=0x7f00a8 --defsym=choice_back=0xa24c9c --defsym=rumble_plain=0x116ac30 -e more_settle
 llvm-objcopy-18 -O binary -j .text more.elf more.bin 2>/dev/null || llvm-objcopy -O binary -j .text more.elf more.bin
 llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
 stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
-stub libc.so open read pread write close rename mprotect malloc free memset memcpy clock_gettime
+stub libc.so ioctl open read pread write close rename mprotect malloc free memset memcpy clock_gettime
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wall -fvisibility=hidden -c "$here/src/tuning.c" -o tuning.o
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fvisibility=hidden -DPORT_MS_ABI= -c "$here/src/xma_decoder.c" -o xma.o
 clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
@@ -31,7 +31,7 @@ ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 -
 mkdir cls jstub; printf "package io.github.summers_aaron.halo3; final class GameIni { GameIni(java.io.File f) throws java.io.IOException {} String get(String a, String b, String c) { return c; } }" > jstub/GameIni.java
 printf 'package io.github.summers_aaron.halo3; final class Updates { final String version = null; Updates(android.content.Context c) {} String endpoint() throws java.io.IOException { return null; } boolean includePrereleases() { return false; } }' > jstub/Updates.java
 printf 'package io.github.summers_aaron.halo3; final class Release { static final class Asset {} String tag; Asset apk; Release(String s, boolean b) throws java.io.IOException {} static java.net.URL url(String s) throws java.io.IOException { return null; } static String text(java.net.URL u) throws java.io.IOException { return null; } static boolean newer(String a, String b, boolean c) { return false; } }' > jstub/Release.java
-javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" jstub/*.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io >/dev/null
+javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" "$here/src/UsbPad.java" jstub/*.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io >/dev/null
 rm -f cls/io/github/summers_aaron/halo3/{GameIni,Updates,Release,'Release$Asset'}.class; dalvik-exchange --dex --min-sdk-version=26 --output=classes2.dex cls
 # launcher hooks
 apktool d -r -f -o s "$in" >/dev/null 2>&1

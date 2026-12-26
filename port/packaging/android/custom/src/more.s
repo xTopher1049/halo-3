@@ -7,7 +7,10 @@
  ldr x16, [x16, #(8*\n)]
  br x16
 .endm
-.globl more_settle, more_pose, more_reticle, more_shot, more_spread, more_born, more_range, more_cone, more_choice
+.globl more_rumble, more_settle, more_pose, more_reticle, more_shot, more_spread, more_born, more_range, more_cone, more_choice
+ // In place of the call to 0x116ac30 (0x11a271c): (player, strong motor, weak motor), which only says whether there is a controller.
+more_rumble: go 19, 1f
+1: b rumble_plain
 more_settle: go 13, 1f
 1: b frame
 more_pose: go 14, 1f

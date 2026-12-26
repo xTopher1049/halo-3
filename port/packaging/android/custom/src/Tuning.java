@@ -3,11 +3,15 @@ package io.github.summers_aaron.halo3;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.Application;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.hardware.*;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.system.Os;
@@ -27,12 +31,13 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyro, rumble;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
-    static native void levels(int music, int voices, int footsteps);
+    static native void levels(int music, int voices, int footsteps, int gyro, int rumble);
+    static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
     static native boolean menu();
     static native void prepare();
@@ -113,12 +118,46 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), value(p, "gyro", 3, 0, 11), value(p, "rumble", 4, 0, 8));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
-            if (result == 0 || result == 4) { watch(a); news(a); sounds(); }
+            if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); }
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
+    }
+
+    /** Passes on how the device turns, for gyro aiming, while the game is in front. */
+    private static void motion(final Activity a) {
+        try {
+            final SensorManager all = (SensorManager)a.getSystemService(Context.SENSOR_SERVICE);
+            final Sensor gyroscope = all == null ? null : all.getDefaultSensor(Sensor.TYPE_GYROSCOPE), gravity = all == null ? null : all.getDefaultSensor(Sensor.TYPE_GRAVITY);
+            if (gyroscope == null) { Log.i("Halo3Tuning", "No gyroscope: no gyro aiming"); return; }
+            HandlerThread t = new HandlerThread("Halo3Motion", android.os.Process.THREAD_PRIORITY_DISPLAY);
+            t.start();
+            final Handler there = new Handler(t.getLooper());
+            final SensorEventListener listener = new SensorEventListener() {
+                private int rotation, until;
+                @Override public void onSensorChanged(SensorEvent e) {
+                    // The screen can turn upside down without the game being told.
+                    if (--until < 0) { until = 50; rotation = a.getWindowManager().getDefaultDisplay().getRotation(); }
+                    tilt(e.sensor.getType() == Sensor.TYPE_GRAVITY, rotation, e.timestamp, e.values[0], e.values[1], e.values[2]);
+                }
+                @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
+            };
+            a.getApplication().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityResumed(Activity b) {
+                    if (b != a) return;
+                    all.registerListener(listener, gyroscope, 5000, there); // 200 times a second, the most without a permission
+                    if (gravity != null) all.registerListener(listener, gravity, 20000, there);
+                }
+                @Override public void onActivityPaused(Activity b) { if (b == a) all.unregisterListener(listener); }
+                @Override public void onActivityCreated(Activity b, Bundle s) {}
+                @Override public void onActivityStarted(Activity b) {}
+                @Override public void onActivityStopped(Activity b) {}
+                @Override public void onActivitySaveInstanceState(Activity b, Bundle s) {}
+                @Override public void onActivityDestroyed(Activity b) {}
+            });
+        } catch (RuntimeException e) { Log.w("Halo3Tuning", "No gyro aiming", e); }
     }
 
     /** Reads what sprinting adds to the sound out of the game's files, while the game starts. */
@@ -295,10 +334,10 @@ public final class Tuning {
                 new String[] {"Scales with FOV", "Same as standard"}, value(p, "weapon", 1, 0, 1));
         String[] volumes = new String[10];
         for (int i = 0; i < volumes.length; i++) volumes[i] = (i + 1) + "x";
-        guns = spinner(a, form, "Louder guns (1x is standard)", volumes, guns(p) / 100 - 1);
+        guns = spinner(a, form, "Louder weapons (1x is standard)", volumes, guns(p) / 100 - 1);
         String[] distances = new String[11];
         for (int i = 0; i < distances.length; i++) distances[i] = i == 0 ? "Off (original sound)" : i + "x";
-        distance = spinner(a, form, "Distant gun effect (starts at 15 m)", distances, value(p, "distance", 5, 0, 10));
+        distance = spinner(a, form, "Enhanced weapon effects (starts at 15 m)", distances, value(p, "distance", 5, 0, 10));
         music = level(a, form, "Music volume", level(p, "music"));
         voices = level(a, form, "Dialogue volume", level(p, "voices"));
         footsteps = level(a, form, "Footsteps volume", level(p, "footsteps"));
@@ -307,7 +346,13 @@ public final class Tuning {
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
+        String[] speeds = new String[12];
+        for (int i = 0; i < speeds.length; i++) speeds[i] = i == 0 ? "Off" : 25 + 25 * i + "%";
+        gyro = spinner(a, form, "Gyro aiming (while aiming down sights)", speeds, value(p, "gyro", 3, 0, 11));
         recoil = spinner(a, form, "Recoil", new String[] {"Off (standard)", "On (your aim climbs)"}, value(p, "recoil", 1, 0, 1));
+        String[] shakes = new String[9];
+        for (int i = 0; i < shakes.length; i++) shakes[i] = i == 0 ? "Off" : 25 * i + "%";
+        rumble = spinner(a, form, "Rumble strength (USB controllers in Xbox mode)", shakes, value(p, "rumble", 4, 0, 8));
         TextView note = new TextView(a);
         note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Graphics, and Audio & Network.");
         note.setTextSize(14);
@@ -414,6 +459,8 @@ public final class Tuning {
         p.setProperty("voices", "" + 10 * voices.getSelectedItemPosition());
         p.setProperty("footsteps", "" + 10 * footsteps.getSelectedItemPosition());
         p.setProperty("sights", "" + sights.getSelectedItemPosition());
+        p.setProperty("gyro", "" + gyro.getSelectedItemPosition());
+        p.setProperty("rumble", "" + rumble.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());
         store(p, file);
