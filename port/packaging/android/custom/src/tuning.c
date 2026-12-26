@@ -34,7 +34,7 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "footsteps", "Footsteps Volume", "Everyone's footsteps, yours too, and the rattle of gear while sprinting. 100% is standard, 0% is off. Applies now.", 0, 200, 10, 100 },
     { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 }, /* by 25% */
     { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 },
-    { CONTROLS, "rumble", "RUMBLE STRENGTH", "For controllers in Xbox mode on the USB port. Halo's own vibration setting has to be on too.", 0, 8, 1, 4 }, /* by 25% */
+    { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
 };
 static int g_value[COUNT];
 static int g_levels[6] = { 100, 100, 100, 4, 4, 4 }; /* music, voices, footsteps, gyro aiming sideways and up, and rumble, as they are to be at the start */
