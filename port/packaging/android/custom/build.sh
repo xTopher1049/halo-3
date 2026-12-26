@@ -34,7 +34,7 @@ printf 'package io.github.summers_aaron.halo3; final class Release { static fina
 # newer than the jar we compile against
 mkdir -p jstub/android; printf 'package android.os; public abstract class VibrationEffect { public static final int DEFAULT_AMPLITUDE = -1; public static VibrationEffect createOneShot(long ms, int amplitude) { return null; } }' > jstub/android/VibrationEffect.java
 printf 'package android.os; public abstract class Vibrator { public abstract boolean hasVibrator(); public abstract boolean hasAmplitudeControl(); public abstract void cancel(); public abstract void vibrate(VibrationEffect e, android.media.AudioAttributes a); }' > jstub/android/Vibrator.java
-javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" "$here/src/UsbPad.java" "$here/src/Shake.java" jstub/*.java jstub/android/*.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io/github/summers_aaron/halo3/{Tuning,UsbPad,Shake}.class >/dev/null
+javac -nowarn -source 8 -target 8 -bootclasspath /usr/share/java/com.android.android-23.jar -d cls "$here/src/Tuning.java" "$here/src/UsbPad.java" "$here/src/Shake.java" "$here/src/Meter.java" jstub/*.java jstub/android/*.java 2>&1 | grep -v -i "warning\|JAVA_" || true; ls cls/io/github/summers_aaron/halo3/{Tuning,UsbPad,Shake,Meter}.class >/dev/null
 rm -rf cls/android; rm -f cls/io/github/summers_aaron/halo3/{GameIni,Updates,Release,'Release$Asset'}.class; dalvik-exchange --dex --min-sdk-version=26 --output=classes2.dex cls
 # launcher hooks
 apktool d -r -f -o s "$in" >/dev/null 2>&1

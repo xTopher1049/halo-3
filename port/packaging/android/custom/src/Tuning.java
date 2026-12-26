@@ -31,12 +31,12 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device, meter;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
-    static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble, int device);
+    static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble, int device, int meter);
     static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
     static native boolean menu();
@@ -60,7 +60,7 @@ public final class Tuning {
     // 0 off, 1 on. Earlier builds kept a delay in ticks: 3 was off, 4 to 12 on.
     private static int tap(Properties p) { int t = value(p, "tap", 1, 0, 12); return t == 0 || t == 3 ? 0 : 1; }
     // 0 original, 1 realistic. Earlier builds had a wider 2.
-    private static int flash(Properties p) { return value(p, "flash", 0, 0, 1); }
+    private static int flash(Properties p) { return value(p, "flash", 1, 0, 1); }
     private static Properties load(File f) {
         Properties p = new Properties();
         try (InputStream in = new FileInputStream(f)) { p.load(in); }
@@ -125,10 +125,10 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4), value(p, "meter", 0, 0, 1));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
-            if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); Shake.start(a); }
+            if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); Shake.start(a); Meter.start(a); }
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
     }
@@ -383,6 +383,7 @@ public final class Tuning {
         tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
         aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
+        meter = spinner(a, form, "FPS meter (top left corner)", new String[] {"Off", "On"}, value(p, "meter", 0, 0, 1));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
         String[] speeds = new String[13];
@@ -504,6 +505,7 @@ public final class Tuning {
         p.setProperty("gyroy", "" + gyroY.getSelectedItemPosition());
         p.setProperty("rumble", "" + rumble.getSelectedItemPosition());
         p.setProperty("device", "" + device.getSelectedItemPosition());
+        p.setProperty("meter", "" + meter.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());
         store(p, file);

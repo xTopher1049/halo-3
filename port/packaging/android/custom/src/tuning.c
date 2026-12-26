@@ -13,7 +13,7 @@ extern int ioctl(int,int,...); extern void *malloc(u64); extern void free(void*)
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, METER, COUNT };
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
@@ -24,7 +24,7 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "guns", "Louder Weapons", "Makes all guns louder, yours and everyone else's, and your reloading and handling. Yours stay 40% louder than theirs. 1x is standard. High settings sound grittier.", 100, 1000, 100, 500 },
     { CONTROLS, "tap", "IMPROVE AR SINGLE SHOT DELAY", "Makes it easier to fire one bullet at a time with the assault rifle. Off is standard.", 0, 1, 1, 1 },
     { CONTROLS, "aim", "AIM STYLE", "Halo CE turns, sticks to enemies and bends bullets toward them the way Halo CE does. When you play together, everyone must use the same style.", 0, 1, 1, 0 },
-    { GRAPHICS, "flash", "Flashlight", "Realistic: tap for a soft helmet light on or off. Hold for the Gun Spotlight on your assault rifle or shotgun, on or off.", 0, 1, 1, 0 },
+    { GRAPHICS, "flash", "Flashlight", "Realistic: tap for a soft helmet light on or off. Hold for the Gun Spotlight on your assault rifle or shotgun, on or off.", 0, 1, 1, 1 },
     { CONTROLS, "sprint", "SPRINT", "Click the left stick while you run forward to sprint, and again to stop. Also ends when you let up, shoot, zoom, melee or throw. When you play together, everyone needs this version.", 0, 1, 1, 1 },
     { AUDIO, "distance", "Enhanced Weapon Effects", "How much distance changes the sound of other people's guns: duller and with a rolling echo. Starts at 15 m; higher builds faster. Off is the original game. Your own guns stay the same.", 0, 10, 1, 5 },
     { CONTROLS, "sights", "AIM DOWN SIGHTS", "No dual wielding while this is on. Hold the left trigger to aim, all the way for a second zoom. Grenades move to the left bumper; change them with left on the d-pad. Everyone you play with needs this version.", 0, 1, 1, 1 },
@@ -36,9 +36,10 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
     { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
+    { GRAPHICS, "meter", "FPS Meter", "Shows how many frames a second the game is running at, in the top left corner. Applies now.", 0, 1, 1, 0 },
 };
 static int g_value[COUNT];
-static int g_levels[7] = { 100, 100, 100, 4, 4, 4, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble and the device's vibration, as they are to be at the start */
+static int g_levels[8] = { 100, 100, 100, 4, 4, 4, 0, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble, the device's vibration and the FPS meter, as they are to be at the start */
 static char *g_base;
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
@@ -2080,6 +2081,7 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
     put(row->text, sizeof row->text, k_rows[r].label);
     put(row->hint, sizeof row->hint, k_rows[r].about);
     if (r == FLASH) put(row->detail, sizeof row->detail, g_value[r] == 0 ? "Original" : "Realistic");
+    else if (r == METER) put(row->detail, sizeof row->detail, g_value[r] ? "On" : "Off");
     else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Scales with FOV");
     else {
         if (r == DISTANT && !g_value[r]) { put(row->detail, sizeof row->detail, "Off"); return 1; }
@@ -2092,7 +2094,7 @@ static int hook_change(int category, int index, int step)
 {
     const int r = own_row(category, index);
     if (r < 0) return ((int (*)(int, int, int))ORIG(2))(category, index, step);
-    return step_row(r, step, r == WEAPON || r == FLASH);
+    return step_row(r, step, r == WEAPON || r == FLASH || r == METER);
 }
 
 /* ---- soft edges while aiming ----
@@ -2530,6 +2532,8 @@ __attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Us
     return g_base && usb_says(buttons, triggers, left, right);
 }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_UsbPad_motors(void **env, void *cls) { return g_base ? usb_motors() : 0; }
+/* The port counts the frames it has shown, for its vertical blank. */
+__attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Meter_frames(void **env, void *cls) { return g_base && g_value[METER] ? *(const volatile int *)(g_base + 0x2ee32f0) & 0x7fffffff : -1; }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Shake_wanted(void **env, void *cls) { return g_base ? device_motor() : -1; }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_UsbPad_back(void **env, void *cls, int fd, int number) { return usb_back(fd, number); }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_tilt(void **env, void *cls, u8 gravity, int rotation, long time, float x, float y, float z)
@@ -2537,15 +2541,15 @@ __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_
     tilt(gravity, rotation, time, x, y, z);
 }
 /* Before `apply`, which takes them over. */
-__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro_x, int gyro_y, int rumble, int device)
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro_x, int gyro_y, int rumble, int device, int meter)
 {
-    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble; g_levels[6] = device;
+    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble; g_levels[6] = device; g_levels[7] = meter;
 }
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6] };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6], g_levels[7] };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");
