@@ -396,7 +396,7 @@ public final class Tuning {
         rumble = spinner(a, form, "Rumble strength (USB controllers in Xbox mode)", shakes, value(p, "rumble", 4, 0, 8));
         device = spinner(a, form, "Device vibration (phones and tablets with a motor)", Arrays.copyOf(shakes, 5), value(p, "device", 0, 0, 4));
         TextView note = new TextView(a);
-        note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Graphics, and Audio & Network.");
+        note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Display, Graphics, and Audio & Network.");
         note.setTextSize(14);
         note.setTextColor(MUTED);
         form.addView(note);
