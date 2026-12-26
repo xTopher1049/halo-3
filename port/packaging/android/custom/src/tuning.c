@@ -1966,16 +1966,28 @@ static float magnum_now(const char *weapon, int time) /* what a shot now would h
     for (int i = 0; i < 32; i++) if (g_magnums[i].weapon == weapon) return magnum_level(g_magnums[i].level, time - g_magnums[i].last);
     return 0.0f;
 }
-/* Its firing animation is 16 frames, made for the old pace; three times as fast it is over just before the next shot can come.
- * limit_fire notes which hands have one, finish_pose sets the speed of the animation that plays. */
-#define MAGNUM_SPEED 3.0f
-static u8 g_magnum_in[4][2];
+/* Its firing animation is 16 frames, made for the old pace. It is played twice as fast, and up to three times the closer together the
+ * last two shots were. limit_fire keeps the speed for the gun in each hand, finish_pose sets it on the animation that plays. */
+#define MAGNUM_SLOW 2.0f
+#define MAGNUM_FAST 3.0f
+static float g_fire_speed[4][2]; /* 0: not a Magnum */
+static float fire_speed(int gap) /* ticks */
+{
+    if (gap <= 0 || gap >= WAS_GAP) return MAGNUM_SLOW;
+    if (gap <= NOW_GAP) return MAGNUM_FAST;
+    return MAGNUM_SLOW + (MAGNUM_FAST - MAGNUM_SLOW) * (float)(WAS_GAP - gap) / (float)(WAS_GAP - NOW_GAP);
+}
 static void find_magnums(int player, const char *headers, const char *u)
 {
+    static struct { int weapon, last, gap; } was[4][2];
     for (int hand = 0; hand < 2; hand++) {
         const int slot = u ? *(const signed char *)(u + 0x25a + hand) : -1, weapon = slot >= 0 && slot < 4 ? *(const int *)(u + 0x260 + slot * 4) : -1;
         const char *w = weapon == -1 ? 0 : object_memory(headers, weapon);
-        g_magnum_in[player][hand] = w && barrel_type(tag_get(*(const unsigned short *)w)) == MAGNUM;
+        if (!w || barrel_type(tag_get(*(const unsigned short *)w)) != MAGNUM) { g_fire_speed[player][hand] = 0.0f; was[player][hand].weapon = -1; continue; }
+        const int fired = *(const int *)(w + 0x268);
+        if (was[player][hand].weapon != weapon) { was[player][hand].weapon = weapon; was[player][hand].last = fired; was[player][hand].gap = 0; }
+        else if (was[player][hand].last != fired) { was[player][hand].gap = fired - was[player][hand].last; was[player][hand].last = fired; }
+        g_fire_speed[player][hand] = fire_speed(was[player][hand].gap);
     }
 }
 /* Shortens the recovery in the loaded map. */
@@ -1998,7 +2010,7 @@ static void fast_magnum(void)
     }
     if (at && *at == 0.4f && !store_number(at, MAGNUM_SECONDS)) at = 0;
 }
-static float fire_speed_of(int player, int hand) { return g_magnum_in[player][hand] ? MAGNUM_SPEED : 0.0f; }
+static float fire_speed_of(int player, int hand) { return g_fire_speed[player][hand]; }
 static int held_by(const char *weapon) /* 1 a player, 0 somebody else, -1 nobody */
 {
     const int unit = *(const int *)(weapon + 0x16c);
