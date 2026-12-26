@@ -130,10 +130,6 @@ Like my work? [Buy me a coffee!](https://buymeacoffee.com/xtopher) ☕ Got an id
 
 Tips go to me for the mod, not to the original project.
 
-## Thanks
-
-The ideas for the centered crosshair, unlocking all armor and dressing the bots in matching sets came from [Comfy Halo 3](https://github.com/lflo5727/Comfy-Halo3), a Linux version with its own changes.
-
 ## Building it yourself
 
 Only for those who want to change the mod; to play, use the download above. The source and the steps are in [`port/packaging/android/custom`](port/packaging/android/custom/README.md).
