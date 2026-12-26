@@ -6,6 +6,8 @@ It is built on the official Android v0.13.5 app, and installs next to it. The mo
 
 This is an unofficial fan project. All credit for the port itself goes to the [original project](https://github.com/summers-aaron/halo-3). Its page covers everything about the port itself.
 
+![Raising the Assault Rifle to aim down its sights, and firing a burst](port/packaging/android/custom/images/aim-down-sights.gif)
+
 ## Download
 
 Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-TophersMod/releases/latest) and install it on your Android device. That is all you need besides your own Halo 3 disc; the setup screen imports it. When there is a newer version, the main menu asks whether to install it; the launcher can too.
@@ -22,12 +24,18 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
 
 ### Movement and controls
+
+![Sprinting through the jungle with the gun lowered](port/packaging/android/custom/images/sprint.gif)
+
 - **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view widens and moves with each step, footsteps get louder, and your gear rattles: loose ammo, a holstered pistol or a bit of metal, at random.
 - **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
 
 ### Graphics
+
+![The rifle's spotlight coming on in the dark](port/packaging/android/custom/images/flashlight.gif)
+
 - **Field of view:** 60 to 120.
 - **Weapon size:** the same at any field of view, or scaled with it.
 - **Realistic flashlight:** tap for a warm 3700 K helmet light, hold for a spotlight on the Assault Rifle or Shotgun. The spotlight dims in bright places.
