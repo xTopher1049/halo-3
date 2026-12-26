@@ -41,10 +41,19 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Realistic flashlight:** tap for a warm 3700 K helmet light, hold for a spotlight on the Assault Rifle or Shotgun. The spotlight dims in bright places.
 
 ### Sound
-- **Louder guns:** 1x to 10x for everyone's guns, and for your reloading and handling. Your own are 40% louder than other people's.
-- **Distant gun effect:** other people's gunfire gets duller and echoes with distance, starting at 15 m.
-- **Spiker:** 30% louder.
-- **Volume settings:** separate ones for music, dialogue and footsteps, 0 to 200%.
+Other people's guns change with distance, the way real ones do:
+
+- **Tone:** close shots are sharp. Farther away the high end fades and you mostly hear a low thump.
+- **Delay:** sound travels at its real speed, so you see a distant muzzle flash before you hear the shot.
+- **Echo:** distant shots leave a rolling echo that takes about two seconds to fade.
+- **Walls:** guns behind cover sound more muffled.
+- **Range:** gunfire can be heard from about 335 m, up from 213 m.
+
+The effect starts at 15 m. You can turn it up to 10x, or off.
+
+**Louder guns** goes from 1x to 10x, for everyone's guns and for your own reloading and handling. Your guns stay 40% louder than other people's. The Spiker gets an extra 30%, since it was quieter than the rest.
+
+**Music, dialogue and footsteps** each have their own volume, 0 to 200%.
 
 ### Menus and launcher
 - Exit Game in the main menu, and "Really exit?" on B or Back.
