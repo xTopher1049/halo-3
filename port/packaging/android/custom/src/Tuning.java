@@ -45,6 +45,8 @@ public final class Tuning {
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
     private static File own(Context c) { return new File(c.getFilesDir(), "launcher.properties"); }
     static native boolean leaving();
+    /** Whether Buy Me a Coffee was chosen in Settings since the last call. */
+    static native boolean tip();
     private static File file(Context c) { return new File(c.getFilesDir(), "tuning.properties"); }
     // Kept as a percentage, 100 to 1000; steps between whole multiples come from earlier builds.
     private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 500, 100, 1000) + 50) / 100 * 100)); }
@@ -229,13 +231,35 @@ public final class Tuning {
                         a.getSharedPreferences("update", Context.MODE_PRIVATE).edit().putString("skip", tag).apply();
                     }
                 }).create();
+        drive(d, page, 0, DialogInterface.BUTTON_NEUTRAL, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE);
+    }
+    private static final String COFFEE = "https://buymeacoffee.com/xtopher", TIP = "Like my work? Buy me a coffee! \u2615\nGot an idea to make it better? I'm open to suggestions.";
+    private static AlertDialog thanks;
+    /** After Buy Me a Coffee in the game's Settings: opening the page leaves the game, so it asks first. */
+    private static void thank(final Activity a) {
+        try {
+            if (a.isFinishing() || a.isDestroyed() || thanks != null && thanks.isShowing()) return;
+            thanks = new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Buy me a coffee").setMessage(TIP)
+                    .setPositiveButton("Open page", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface dialog, int which) { open(a, COFFEE); } })
+                    .setNegativeButton("Not now", null).create();
+            drive(thanks, null, 700, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE);
+        } catch (RuntimeException e) { Log.w("Halo3Tuning", "Could not ask", e); }
+    }
+    private static void open(Activity a, String page) {
+        try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page))); }
+        catch (RuntimeException e) { Toast.makeText(a, page, Toast.LENGTH_LONG).show(); } // no browser
+    }
+    /** Shows a dialog that a controller can use too; the last of `buttons` starts out chosen. For the first `deaf` ms it leaves out presses:
+     *  a USB controller comes back to Android just then, and the A that opened the dialog may look like a new one. */
+    private static void drive(final AlertDialog d, final String page, final int deaf, int... buttons) {
+        final long since = SystemClock.uptimeMillis();
         d.setCanceledOnTouchOutside(false);
         // A and B, for controllers that Android does not translate. Only a press that began here counts.
         d.setOnKeyListener(new DialogInterface.OnKeyListener() {
             private int down;
             @Override public boolean onKey(DialogInterface dialog, int key, KeyEvent e) {
                 if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_BUTTON_B) return false;
-                if (e.getAction() == KeyEvent.ACTION_DOWN) { if (e.getRepeatCount() == 0) down = key; return true; }
+                if (e.getAction() == KeyEvent.ACTION_DOWN) { if (e.getRepeatCount() == 0 && SystemClock.uptimeMillis() - since >= deaf) down = key; return true; }
                 if (e.getAction() != KeyEvent.ACTION_UP || down != key || e.isCanceled()) return true;
                 down = 0;
                 View on = d.getCurrentFocus();
@@ -255,24 +279,31 @@ public final class Tuning {
                 return false;
             }
         };
-        for (int which : new int[] {DialogInterface.BUTTON_NEUTRAL, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE}) {
+        for (int which : buttons) {
             View button = d.getButton(which);
             button.setFocusableInTouchMode(true);
             button.setOnTouchListener(tap);
-            button.requestFocus(); // the last one, "Update now", keeps it
+            button.requestFocus(); // the last one keeps it
         }
     }
     private static final String HOME = "https://github.com/xTopher1049/Halo3-TophersMod";
-    /** In the launcher's Updates box, below `last`: a button like the others that opens the mod's page. */
+    /** In the launcher's Updates box, below `last`: buttons like the others that open the mod's page, and the one for tips. */
     public static void link(final Activity a, Button last) {
         try {
             java.lang.reflect.Method action = a.getClass().getDeclaredMethod("action", LinearLayout.class, String.class, boolean.class, Runnable.class);
             action.setAccessible(true);
             action.invoke(a, (LinearLayout)last.getParent(), "View on GitHub", false, new Runnable() {
-                @Override public void run() {
-                    try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(HOME))); }
-                    catch (RuntimeException e) { Toast.makeText(a, HOME, Toast.LENGTH_LONG).show(); } // no browser
-                }
+                @Override public void run() { open(a, HOME); }
+            });
+            LinearLayout box = (LinearLayout)last.getParent();
+            TextView words = new TextView(a);
+            words.setText(TIP);
+            words.setTextSize(14);
+            words.setTextColor(MUTED);
+            words.setPadding(0, (int)(16 * a.getResources().getDisplayMetrics().density), 0, 0);
+            box.addView(words);
+            action.invoke(a, box, "Buy me a coffee", false, new Runnable() {
+                @Override public void run() { open(a, COFFEE); }
             });
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "No link", e); }
     }
@@ -311,7 +342,10 @@ public final class Tuning {
         Thread t = new Thread("Halo3Exit") {
             @Override public void run() {
                 try {
-                    while (!leaving()) sleep(150);
+                    while (!leaving()) {
+                        if (tip()) a.runOnUiThread(new Runnable() { @Override public void run() { thank(a); } });
+                        sleep(150);
+                    }
                     sleep(600);
                     ActivityManager all = (ActivityManager)a.getSystemService(Context.ACTIVITY_SERVICE);
                     for (ActivityManager.AppTask task : all.getAppTasks()) task.finishAndRemoveTask();

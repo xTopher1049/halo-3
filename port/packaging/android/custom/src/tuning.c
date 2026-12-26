@@ -32,8 +32,8 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "music", "Music Volume", "Music in the menus, levels and cutscenes. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "voices", "Dialogue Volume", "Everyone who speaks, in missions, cutscenes and battle. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "footsteps", "Footsteps Volume", "Everyone's footsteps, yours too, and the rattle of gear while sprinting. 100% is standard, 0% is off. Applies now.", 0, 200, 10, 100 },
-    { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 }, /* by 25% */
-    { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 },
+    { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 }, /* by 25% */
+    { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
     { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
 };
@@ -2249,6 +2249,47 @@ static int main_text(void *screen, int id, unsigned short *out)
     const char *text = "EXIT GAME";
     for (int i = 0; ; i++) { out[i] = (u8)text[i]; if (!text[i]) return 1; }
 }
+/* ---- a last row in Settings itself: Buy Me a Coffee ----
+ * The port lists its pages there after the disc's own, then Reset PC Defaults. This one goes after that, and takes from it the panel
+ * its text is in. Choosing it only sets a flag; Tuning.java asks before it opens the page. */
+enum { ID_TIP = 0x72110000, ID_TIP_HINT };
+static void *g_tip_menus[5];
+static volatile int g_tip;
+static int tip_count(void *data) { return ((element_fn)g_tip_menus[0])(data) + 1; }
+static int tip_string_id(void *data, int element, int column, int *out)
+{
+    const int last = ((element_fn)g_tip_menus[0])(data);
+    if (element < last) return ((string_id_fn)g_tip_menus[1])(data, element, column, out);
+    if (element > last) return 0;
+    if (column == NAME || column == DISPLAY_NAME) *out = ID_TIP;
+    else if (column == DESCRIPTION) *out = ID_TIP_HINT;
+    else return column == DISPLAY_GROUP ? ((string_id_fn)g_tip_menus[1])(data, last - 1, column, out) : 0;
+    return 1;
+}
+static void settings_setup(void *screen) { add_slots(list_of(screen, ITEMS), ROWS); ((void (*)(void *))g_tip_menus[2])(screen); }
+static int settings_text(void *screen, int id, unsigned short *out)
+{
+    if (id != ID_TIP && id != ID_TIP_HINT) return ((int (*)(void *, int, unsigned short *))g_tip_menus[3])(screen, id, out);
+    const char *text = id == ID_TIP ? "Buy Me a Coffee" : "Like my work? Buy me a coffee! Got an idea to make it better? I'm open to suggestions.";
+    for (int i = 0; ; i++) { out[i] = (u8)text[i]; if (!text[i]) return 1; }
+}
+static int settings_chosen(void *screen, const void *message, int list, void *item, void *data)
+{
+    int name = -1;
+    if (data && (METHOD(data, 0x68, string_id_fn)(data, METHOD(item, 0x28, element_fn)(item), NAME, &name) & 1) && name == ID_TIP) { g_tip = 1; return 1; }
+    return ((int (*)(void *, const void *, int, void *, void *))g_tip_menus[4])(screen, message, list, item, data);
+}
+static int extend_settings(void)
+{
+    static const struct { u32 slot, original; } k[5] = { { 0x124fe78, 0xa86ed8 }, { 0x124fe08, 0xa86cd0 }, { 0x1252918, 0xa8523c }, { 0x12528f8, 0xa857ec }, { 0x1252950, 0xa85fa8 } };
+    void *const mine[5] = { tip_count, tip_string_id, settings_setup, settings_text, settings_chosen };
+    for (int i = 0; i < 5; i++) if (*(char **)(g_base + k[i].slot) != g_base + k[i].original && *(void **)(g_base + k[i].slot) != mine[i]) return 0;
+    if (mprotect(g_base + 0x124c000, 0x8000, 3)) return 0;
+    for (int i = 0; i < 5; i++) { g_tip_menus[i] = g_base + k[i].original; *(void *volatile *)(g_base + k[i].slot) = mine[i]; }
+    mprotect(g_base + 0x124c000, 0x8000, 1);
+    return 1;
+}
+__attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tuning_tip(void **env, void *cls) { return __atomic_exchange_n(&g_tip, 0, __ATOMIC_ACQ_REL) != 0; }
 /* ---- "Really exit?" ----
  * B or Back in the main menu. The game has a dialog for B there, to sign out a player without a profile, which nobody has here:
  * the same one is used, with other words. Yes does what the menu's own Exit Game does. more_choice (more.s) starts it on Yes. */
@@ -2450,6 +2491,7 @@ int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void
     if (!extend_hud()) __android_log_write(5, "Halo3Tuning", "No soft edges while aiming");
     if (!extend_exit()) __android_log_write(5, "Halo3Tuning", "No question before leaving");
     if (!extend_menus()) __android_log_write(5, "Halo3Tuning", "Menu rows not added");
+    if (!extend_settings()) __android_log_write(5, "Halo3Tuning", "No last row in Settings");
     if (!extend_controls()) { __android_log_write(5, "Halo3Tuning", "Game Controls rows not added"); return 4; }
     return 0;
 }

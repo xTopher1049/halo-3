@@ -1,5 +1,7 @@
 # Halo3 - Topher's Mod
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/xtopher)
+
 An **Android** mod of [summers-aaron's Halo 3 port](https://github.com/summers-aaron/halo-3), made to be played with a **controller**. It adds aiming down sights, gyro aiming, controller rumble, device vibration, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
 
 It is built on the official Android v0.13.5 app, and installs next to it. The mod is for Android only. No game files are included: you need your own Halo 3 disc, as with the original.
@@ -94,6 +96,12 @@ The effect starts at 15 m. The setting is called Enhanced Weapon Effects. You ca
 
 ### Playing together
 Everyone should run this same version and use the same Aim Style.
+
+## Support
+
+Like my work? [Buy me a coffee!](https://buymeacoffee.com/xtopher) ☕ Got an idea to make it better? I'm open to suggestions.
+
+Tips go to me for the mod, not to the original project.
 
 ## Building it yourself
 
