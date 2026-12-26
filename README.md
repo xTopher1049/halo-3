@@ -36,7 +36,7 @@ It is on by default. To turn it off, set both to Off under Game Controls.
 Halo sends out rumble as you play, but on Android it went nowhere. The mod passes it on.
 
 - **Controller rumble:** goes straight to your controller over USB, with no root and no extra apps, up to 200%. It works with USB controllers in Xbox mode, and was tested with the GameSir G8+ MFi. On that one, hold the 3-line and 3-dot buttons until the light turns green, then allow USB access.
-- **Device vibration:** your phone or tablet vibrates too, together with controller rumble or by itself. It pauses while you aim with gyro, so it doesn't shake your shot. It is off by default, and needs a device with a vibration motor.
+- **Device vibration:** your phone or tablet vibrates too, together with controller rumble or by itself. It is off by default, and needs a device with a vibration motor.
 
 Both are under Game Controls, and need Halo's own Controller Rumble to be on.
 
