@@ -50,7 +50,7 @@ One setting under Game Controls, Vibration, picks Device, Controller, Both or Of
 This one is always on, and only for players. Enemies and marines fire their Magnums as before.
 
 ### Reticle
-- **Reticle Growth:** the reticle grows as your gun gets less accurate and shrinks back as it recovers. It follows how far your shots can really stray, the same way for every gun: holding the trigger on an Assault Rifle nearly doubles it, while a Battle Rifle's barely moves. It only changes what you see. On by default.
+- **Reticle Growth:** the reticle grows as your gun gets less accurate and shrinks back as it recovers. **This isn't a made-up animation.** Halo 3's own code already tracks how far each gun's shots can stray, moment to moment, and uses it for every bullet you fire. The original just never showed you. The mod reads that same live value and sizes the reticle to match, on the same scale for every gun: holding the trigger on an Assault Rifle nearly doubles it, while a Battle Rifle's barely moves. It only changes what you see. On by default.
 - **Reticle Size:** 50 to 200%. Scopes stay as they are.
 
 Both are under Display.
