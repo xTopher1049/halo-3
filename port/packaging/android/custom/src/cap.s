@@ -236,13 +236,8 @@ hook_spread:
  stp x2, x3, [sp, #32]
  stp x4, x5, [sp, #48]
  fadd s0, s0, s2
- stp s0, s1, [sp, #64]
  mov x0, x16
  bl spread
- fmov s2, s0
- ldp s0, s1, [sp, #64]
- fmul s0, s0, s2
- fmul s1, s1, s2
  ldp x0, x1, [sp, #16]
  ldp x2, x3, [sp, #32]
  ldp x4, x5, [sp, #48]

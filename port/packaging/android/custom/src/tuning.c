@@ -1525,6 +1525,7 @@ __attribute__((visibility("hidden"))) void finish_pose(const char *hands, const 
 /* The reticle's size for each local player (hook_bob, cap.s): the scale of the place its pieces are laid out from. */
 #define SIGHTS_RETICLE 0.7f
 __attribute__((visibility("hidden"))) float g_reticle[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+static float g_open[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; /* wider while a Magnum is fired fast */
 typedef void (*overlay_fn)(void *, void *, void *, int, void *, void *, int, float);
 __attribute__((visibility("hidden"))) void bob(void *channel, const char *hands, overlay_fn lay, int nodes, void *pose, void *none, int zero, float strength)
 {
@@ -1811,7 +1812,7 @@ static void sights(char *user, u32 player, int unit, const char *u, int seat, in
     dt = dt > 0.0f && dt < 0.1f ? dt : 0.0f;
     ease = on ? (ease + 6.0f * dt < 1.0f ? ease + 6.0f * dt : 1.0f) : (ease - 8.0f * dt > 0.0f ? ease - 8.0f * dt : 0.0f);
     g_sight[player].ease = ease;
-    g_reticle[player] = 1.0f - (1.0f - SIGHTS_RETICLE) * ease * ease * (3.0f - 2.0f * ease);
+    g_reticle[player] = (1.0f - (1.0f - SIGHTS_RETICLE) * ease * ease * (3.0f - 2.0f * ease)) * g_open[player];
     /* the stick turns slower by as much as things look closer; the player's own speed is kept aside meanwhile */
     const float slower = 1.0f + (g_sight[player].zoom - 1.0f) * ease * ease * (3.0f - 2.0f * ease);
     for (int i = 0; i < 2; i++) {
@@ -1911,7 +1912,79 @@ static int in_sights(const char *weapon) /* its holder, on foot */
     const int player = *(const int *)(u + 0x17c);
     return player != -1 && *(const short *)(u + 0x246) == -1 && g_sprints[player & 15] == 2;
 }
-__attribute__((visibility("hidden"))) float spread(const char *weapon) { return in_sights(weapon) ? SIGHTS_SPREAD : 1.0f; }
+/* ---- the Magnum: up to 5 shots a second, less true the faster ----
+ * A tick is 1/30 s. The next shot can come `recovery` and 2 ticks after the last, which was 14 and is now 6. What a shot adds is
+ * gone after the old 14, so at the old pace nothing has changed; at 6 all of it stays, and the sixth shot in a row strays the
+ * most. Goes by the game's own time and is always on, so every machine in a game comes to the same. */
+enum { MAGNUM = 5, WAS_RECOVERY = 12, NOW_RECOVERY = 4, WAS_GAP = WAS_RECOVERY + 2, NOW_GAP = NOW_RECOVERY + 2 };
+#define MAGNUM_SECONDS (4.001f / 30.0f) /* the game rounds down */
+#define MAGNUM_STEP 0.2f
+#define MAGNUM_MOST (3.0f * DEG)
+#define MAGNUM_RETICLE 0.8f /* how much wider the reticle is then */
+static struct { const char *weapon; int last; float level; } g_magnums[32]; /* `level`: what the last shot had, of 1 */
+static float magnum_level(float level, int since) /* of a shot this many ticks after one with `level` */
+{
+    const float kept = since < 0 || since >= WAS_GAP ? 0.0f : since <= NOW_GAP ? 1.0f : (float)(WAS_GAP - since) / (float)(WAS_GAP - NOW_GAP);
+    const float next = kept * (level + MAGNUM_STEP);
+    return next < 1.0f ? next : 1.0f;
+}
+static float magnum_shot(const char *weapon) /* the game has noted the shot's time by now */
+{
+    const int time = *(const int *)(weapon + 0x268);
+    int at = 0;
+    for (int i = 0; i < 32; i++) {
+        if (g_magnums[i].weapon == weapon) { at = i; break; }
+        if (!g_magnums[i].weapon || (g_magnums[at].weapon && g_magnums[i].last < g_magnums[at].last)) at = i;
+    }
+    if (g_magnums[at].weapon != weapon) { g_magnums[at].weapon = weapon; g_magnums[at].last = -1000; g_magnums[at].level = 0.0f; }
+    if (g_magnums[at].last != time) { g_magnums[at].level = magnum_level(g_magnums[at].level, time - g_magnums[at].last); g_magnums[at].last = time; }
+    return g_magnums[at].level;
+}
+static float magnum_now(const char *weapon, int time) /* what a shot now would have */
+{
+    for (int i = 0; i < 32; i++) if (g_magnums[i].weapon == weapon) return magnum_level(g_magnums[i].level, time - g_magnums[i].last);
+    return 0.0f;
+}
+/* Shortens the recovery in the loaded map. */
+static void fast_magnum(void)
+{
+    static u32 seen; static float *at;
+    const u32 key = map_key(), *header = *(const u32 *const *)(g_base + 0x142d978);
+    const char *instances = *(const char *const *)(g_base + 0x142d980);
+    if (!key || !header || !instances || header[2] > 0x10000u) return;
+    if (key != seen) {
+        const char *groups = tag_memory(header[1]);
+        at = 0;
+        for (u32 i = 0; i < header[2] && !at; i++) {
+            const unsigned short group = *(const unsigned short *)(instances + (u64)i * 8);
+            if (group >= header[0] || *(const u32 *)(groups + (u64)group * 16) != 0x77656170u) continue; /* weap */
+            const char *weapon = tag_get(i);
+            if (weapon && barrel_type(weapon) == MAGNUM) at = (float *)(tag_memory(*(const u32 *)(weapon + 0x460)) + 0x20);
+        }
+        seen = key;
+    }
+    if (at && *at == 0.4f && !store_number(at, MAGNUM_SECONDS)) at = 0;
+}
+static int held_by(const char *weapon) /* 1 a player, 0 somebody else, -1 nobody */
+{
+    const int unit = *(const int *)(weapon + 0x16c);
+    const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
+    const char *headers = *globals ? *(const char *const *)(*globals + 0x48) : 0;
+    if (unit == -1 || !headers || headers[(u64)(unit & 0xffff) * 16 + 3] != 0) return -1;
+    return *(const int *)(object_memory(headers, unit) + 0x17c) != -1;
+}
+struct strays { float least, most; };
+__attribute__((visibility("hidden"))) struct strays spread(const char *weapon, float least, float most)
+{
+    if (barrel_type(tag_get(*(const unsigned short *)weapon)) == MAGNUM) {
+        const int who = held_by(weapon);
+        /* Whole ticks carried over here are added to the coming recovery: anybody but a player shoots as slowly as before. */
+        if (!who) *(float *)(weapon + 0x1dc) += (float)(WAS_RECOVERY - NOW_RECOVERY);
+        else if (who > 0 && most < MAGNUM_MOST) most += magnum_shot(weapon) * (MAGNUM_MOST - most);
+    }
+    const float part = in_sights(weapon) ? SIGHTS_SPREAD : 1.0f;
+    return (struct strays){ least * part, most * part };
+}
 /* A bullet that was just made. It keeps the distance at which it has lost all its force (only the Shotgun and the Mauler have
  * such a thing; the others end there); how far it goes is looked up on the way, by a mark. */
 __attribute__((visibility("hidden"))) void born(int bullet, const char *weapon)
@@ -1928,8 +2001,10 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
 {
     enum { UP, FIRST, PAUSE, AUTO };
     static struct { int phase, weapon, seen; } state[4];
+    fast_magnum();
     aim_style();
     if (player > 3) return;
+    g_open[player] = 1.0f;
     u32 *flags = (u32 *)(user + 4);
     int *phase = &state[player].phase;
     const int unit = *(int *)user;
@@ -1947,6 +2022,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     const int kill = weapon == -1 ? -1 : barrel_type(tag_get(held_tag));
     g_kind[player] = kill;
     g_bob[player].pistol = kill >= 5 && kill <= 8; /* magnum, plasma pistol, needler, mauler */
+    if (kill == MAGNUM) g_open[player] += MAGNUM_RETICLE * magnum_now(object_memory(headers, weapon), time);
     sights(user, player, unit, u, seat, weapon, weapon == -1 ? 0 : tag_get(held_tag), kill);
     sprint(user, player, unit, u, seat);
     if (!(*flags & (1u << 18))) { *phase = UP; return; } /* trigger up */
