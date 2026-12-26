@@ -42,6 +42,13 @@ Halo sends out rumble as you play, but on Android it went nowhere. The mod passe
 
 Both are under Game Controls, and need Halo's own Controller Rumble to be on.
 
+### Magnum
+- **Faster:** up to 5 shots a second, up from about 2. It still fires one bullet per trigger pull.
+- **Less accurate the faster you fire:** each quick shot strays a little more, and the reticle widens to show it. Pause for half a second and it is fully accurate again. At the old pace it is as accurate as ever.
+- **Animation:** it speeds up to keep pace with your shots.
+
+This one is always on, and only for players. Enemies and marines fire their Magnums as before.
+
 ### Movement and controls
 
 ![Sprinting through the jungle with the gun lowered](port/packaging/android/custom/images/sprint.gif)
@@ -62,15 +69,16 @@ The original flashlight is one plain light. The realistic one is two, on the sam
 
 You can use either one or both. They also behave more like real lights:
 
-- **Color:** a warm 3700 K, like an older flashlight bulb, rather than plain white.
+- **Color:** the spotlight is a warm 3700 K, like an older flashlight bulb. The helmet light keeps the game's own cooler color.
 - **Distance:** the beam is strongest up close and fades the farther it reaches.
 - **Daylight:** the Gun Spotlight barely shows in bright places and stands out in the dark.
 
-It is off at first. Turn it on under Graphics by setting Flashlight to Realistic.
+It is on by default. To go back to the original, set Flashlight to Original under Graphics. If you have changed any setting in an older version, yours may still be on Original.
 
 ### Graphics
 - **Field of view:** 60 to 120.
 - **Weapon size:** the same at any field of view, or scaled with it.
+- **FPS meter:** shows the frame rate in the corner of the screen, alone or with a graph of how long each frame took over the last 3 seconds. It is off by default, under Display.
 
 ### Sound
 Other people's guns change with distance, the way real ones do:
