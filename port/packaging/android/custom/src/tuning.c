@@ -10,20 +10,20 @@ extern long write(int,const void*,u64); extern int close(int); extern int rename
 extern int mprotect(void*,u64,int); extern int clock_gettime(int,long*); extern void *memset(void*,int,u64); extern void *memcpy(void*,const void*,u64);
 extern int ioctl(int,int,...); extern void *malloc(u64); extern void free(void*); extern int __android_log_write(int,const char*,const char*);
 
-struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
+struct pad { short left, right; float fp_scale, follow_fov; u32 magic; float crosshair, spare; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, METER, GYRO_WHEN, FLIP_GYRO, VIBRATE, RETICLE, GROWTH, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, METER, GYRO_WHEN, FLIP_GYRO, VIBRATE, RETICLE, GROWTH, CENTER, ARMOR, LEVEL, COUNT };
 enum { BY_DEVICE = 1, BY_CONTROLLER = 2 }; /* vibration; 0 off, 3 both */
 enum { WHILE_AIMING = 1, ALWAYS }; /* gyro aiming; 0 off */
 enum { FLIP_UP = 1, FLIP_SIDE = 2 }; /* inverted gyro: 0 off, 1 vertical, 2 horizontal, 3 both */
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
-enum { CONTROLS = -1, DISPLAY = 0, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
+enum { LOBBY = -2, CONTROLS = -1, DISPLAY = 0, GRAPHICS = 1, GAMEPLAY = 2, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page, LOBBY the Bots menu of a custom game */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
     { CONTROLS, "left", "LEFT STICK DEAD ZONE", "How far the left stick moves before the game responds. Raise it if you drift. Press left or right to change it.", 0, 50, 1, 5 },
     { CONTROLS, "right", "RIGHT STICK DEAD ZONE", "How far the right stick moves before the game responds. Raise it if your aim drifts. Press left or right to change it.", 0, 50, 1, 5 },
     { GRAPHICS, "fov", "Field of View", "Wider shows more to the sides. 70 is standard. First person and vehicles only. Applies now.", 60, 120, 1, 85 },
-    { GRAPHICS, "weapon", "Weapon Size", "Standard keeps your weapon the same size at any field of view. Applies now.", 0, 1, 1, 0 },
+    { GRAPHICS, "weapon", "Weapon Size", "How big your weapon and hands are on the screen. Scales with FOV: smaller in a wider view. A percentage stays the same at any field of view; 100% is standard. Applies now.", 0, 15, 1, 0 },
     { AUDIO, "guns", "Louder Weapons", "Makes all guns louder, yours and everyone else's, and your reloading and handling. Yours stay 40% louder than theirs. 1x is standard. High settings sound grittier.", 100, 1000, 100, 500 },
     { CONTROLS, "tap", "IMPROVE AR SINGLE SHOT DELAY", "Makes it easier to fire one bullet at a time with the assault rifle. Off is standard.", 0, 1, 1, 1 },
     { CONTROLS, "aim", "AIM STYLE", "Halo CE turns, sticks to enemies and bends bullets toward them the way Halo CE does. When you play together, everyone must use the same style.", 0, 1, 1, 0 },
@@ -45,14 +45,18 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "vibration", "VIBRATION", "What vibrates along with the game: this device, your controller, or both. You feel a short buzz when you change it.", 0, 3, 1, BY_DEVICE | BY_CONTROLLER },
     { DISPLAY, "reticle", "Reticle Size", "How big the aiming reticle in the middle of the screen is, for every gun and vehicle. 100% is standard. Scopes stay as they are. Applies now.", 50, 200, 10, 100 },
     { DISPLAY, "growth", "Reticle Growth", "The reticle grows as your gun gets less accurate, by as much as its shots stray, and shrinks back as it recovers. Only what you see changes. Applies now.", 0, 1, 1, 1 },
+    { DISPLAY, "center", "Centered Crosshair", "Puts the aiming reticle in the middle of the screen. Halo 3 has it lower. On foot only. Only what you see changes. Applies now.", 0, 1, 1, 0 },
+    { GAMEPLAY, "armor", "Unlock All Armor", "Every armor piece can be chosen under Appearance, earned or not. Your progress and achievements stay as they are.", 0, 1, 1, 1 },
+    { LOBBY, "botlevel", "Bot Difficulty", "", 0, 7, 1, 3 }, /* k_levels */
 };
 static int g_value[COUNT];
 static int g_levels[8] = { 100, 100, 100, 4, 4, 4, 4, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble, the device's vibration and the FPS meter, as they are to be at the start */
 static int g_aiming[2] = { WHILE_AIMING }; /* when gyro aiming works, and how it is flipped, at the start */
 static int g_vibrate = BY_DEVICE | BY_CONTROLLER; /* what vibrates, at the start */
 static int g_reticle_size = 100, g_growth = 1; /* percent, and whether it grows, at the start */
+static int g_center, g_armor = 1, g_level = 3; /* the centered crosshair, all armor and the bots' level, at the start */
 static char *g_base;
-static void *g_hooks[20]; /* what stands in for the game's own code */
+static void *g_hooks[30]; /* what stands in for the game's own code */
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
 
@@ -61,6 +65,14 @@ static void put(char *out, u64 cap, const char *s) { u64 n = len(out); while (*s
 static void put_int(char *out, u64 cap, int v) { char b[12]; int i = 11; b[11] = 0; do b[--i] = '0' + v % 10; while (v /= 10); put(out, cap, b + i); }
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
+static float tan_(float), atan_(float);
+#define WEAPON_LEAST 5 /* tenths; 0 goes with the view */
+/* The gun's own field of view, as a part of the world's. At 19.14 degrees up and down from the middle it is as large as in the game. */
+static float gun_view(void)
+{
+    const float size = (float)g_value[WEAPON] / 10.0f;
+    return !g_value[WEAPON] ? 0.88f : g_value[WEAPON] == 10 ? k_weapon[g_value[FOV] - 60] : k_weapon[g_value[FOV] - 60] * atan_(0.34712f / size) / 0.33412f;
+}
 static void publish(void)
 {
     const int fov = g_value[FOV];
@@ -68,12 +80,13 @@ static void publish(void)
     g_pad->right = (short)((32767 * g_value[RIGHT] + 50) / 100);
     g_pad->fp_scale = (float)fov / 70.0f;
     g_pad->follow_fov = (float)fov * 0.01745329252f;
-    *(volatile float *)(g_base + 0x12f6350) = g_value[WEAPON] ? k_weapon[fov - 60] : 0.88f;
+    *(volatile float *)(g_base + 0x12f6350) = gun_view();
+    g_pad->crosshair = g_value[CENTER] ? 0.0f : 1.0f;
 }
 static volatile int g_trying; /* rows whose value is not saved until it has worked, by bit */
 static void save(void)
 {
-    char text[640], tmp[520];
+    char text[768], tmp[520];
     text[0] = tmp[0] = 0;
     for (int i = 0; i < COUNT; i++) {
         put(text, sizeof text, k_rows[i].key); put(text, sizeof text, "=");
@@ -1539,6 +1552,16 @@ static void kick(const char *hands, const char *slot, struct joint *pose)
     const float left = settled((int)player);
     for (int arm = LEFT_ARM; arm <= RIGHT_ARM && left > 0.0f; arm++) pose[arm].t[0] -= g_kick[player].back * left / 3.048f;
 }
+/* The game keeps the gun on the crosshair, so with that in the middle the gun comes up as well, into the view. Both arms go down
+ * again by about as much, still pointing the same way; in the sights they are where they have to be. */
+#define CENTER_DROP 0.0165f /* 5 cm */
+static void drop(const char *hands, const char *slot, struct joint *pose)
+{
+    if (!g_value[CENTER] || *(const int *)(slot + 0x46c) <= RIGHT_HAND) return;
+    float ease = 0.0f;
+    for (int i = 0; i < 4; i++) if (g_sight[i].hands == hands) ease = g_sight[i].ease;
+    for (int arm = LEFT_ARM; arm <= RIGHT_ARM; arm++) pose[arm].t[2] -= CENTER_DROP * (1.0f - ease * ease * (3.0f - 2.0f * ease));
+}
 static void hurry(const char *hands, const char *slot)
 {
     enum { FIRE = 6, CHANNEL = 0x34 };
@@ -1556,8 +1579,21 @@ __attribute__((visibility("hidden"))) void finish_pose(const char *hands, const 
 {
     aim_gun(hands, slot, pose);
     kick(hands, slot, pose);
+    drop(hands, slot, pose);
     hurry(hands, slot);
 }
+/* ---- armor ----
+ * The game leaves every bot in a lobby in the same plain armor. Each gets a whole matching set instead, by its number (hook_dress,
+ * cap.s): odd ones are Spartans, even ones Elites. In what they are set up with, so every player sees the same. */
+__attribute__((visibility("hidden"))) void dress(u8 *bot, int id)
+{
+    static const u8 spartans[7][4] = { { 0, 0, 0, 0 }, { 1, 1, 1, 1 }, { 2, 2, 2, 2 }, { 3, 3, 3, 3 }, { 4, 4, 4, 5 }, { 5, 5, 5, 4 }, { 7, 7, 7, 6 } }; /* helmet, shoulders, body */
+    const int number = id >= 1 && id <= 15 ? id - 1 : 0, elite = number & 1;
+    for (int i = 0; i < 4; i++) bot[0x2e + 4 * elite + i] = elite ? (u8)(number / 2 % 5) : spartans[number / 2 % 7][i];
+}
+/* Whether a piece of armor that has to be earned can be worn: in place of the game's own check (0x9d545c), which goes on when this says 0. */
+__attribute__((visibility("hidden"))) int unlocked(void) { return g_value[ARMOR]; }
+__attribute__((visibility("hidden"))) char *g_unlock; /* where it goes on */
 /* The reticle's size for each local player, with all that goes into it (hook_reticle, cap.s). */
 #define SIGHTS_RETICLE 0.8f
 static float g_reticle[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1908,7 +1944,7 @@ static void see(float sprinting)
     static int changed;
     const float wide = (float)g_value[FOV] / 70.0f * (1.0f + SPRINT_VIEW * sprinting), ease = g_sight[0].ease;
     volatile float *const weapon = (volatile float *)(g_base + 0x12f6350); /* the gun's own field of view, as a part of the world's */
-    const float usual = g_value[WEAPON] ? k_weapon[g_value[FOV] - 60] : 0.88f;
+    const float usual = gun_view();
     if (!(ease > 0.0f)) { g_pad->fp_scale = wide; if (changed) *weapon = usual; changed = 0; return; }
     const float half = wide * 0.610865238f, close = 1.0f + (g_sight[0].zoom - 1.0f) * ease * ease * (3.0f - 2.0f * ease); /* 35 degrees */
     const float now_half = half < 1.1f ? atan_(tan_(half) / close) : half / close;
@@ -2185,7 +2221,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     *(float *)(user + 0x1c) = 0.0f;
 }
 extern void hook_cap(void), hook_loop(void), hook_tab(void), hook_fire(void), hook_mix(void), hook_simple(void), hook_speed(void), hook_delay(void), hook_clear(void), hook_bob(void);
-extern void hook_settle(void), hook_pose(void), hook_reticle(void), hook_shot(void), hook_spread(void), hook_born(void); /* from more.s */
+extern void hook_settle(void), hook_pose(void), hook_reticle(void), hook_shot(void), hook_spread(void), hook_born(void), hook_unlock(void), hook_dress(void), hook_name(void), hook_next(void), hook_sway(void), hook_first(void); /* from more.s */
 static int original_count(int category) { return ((int (*)(int))ORIG(0))(category); }
 static int hook_count(int category)
 {
@@ -2208,6 +2244,7 @@ static int step_row(int r, int step, int wrap)
     int v = g_value[r] + (step < 0 ? -k_rows[r].step : k_rows[r].step);
     if (v < k_rows[r].low) v = wrap ? k_rows[r].high : k_rows[r].low;
     if (v > k_rows[r].high) v = wrap ? k_rows[r].low : k_rows[r].high;
+    if (r == WEAPON && v > 0 && v < WEAPON_LEAST) v = step < 0 ? 0 : WEAPON_LEAST;
     if (v == g_value[r]) return 0;
     g_value[r] = v;
     publish();
@@ -2227,11 +2264,11 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
     put(row->hint, sizeof row->hint, k_rows[r].about);
     if (r == FLASH) put(row->detail, sizeof row->detail, g_value[r] == 0 ? "Original" : "Realistic");
     else if (r == METER) put(row->detail, sizeof row->detail, g_value[r] == 2 ? "FPS + Graph" : g_value[r] ? "FPS" : "Off");
-    else if (r == GROWTH) put(row->detail, sizeof row->detail, g_value[r] ? "On" : "Off");
-    else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Scales with FOV");
+    else if (r == GROWTH || r == CENTER || r == ARMOR) put(row->detail, sizeof row->detail, g_value[r] ? "On" : "Off");
+    else if (r == WEAPON && !g_value[r]) put(row->detail, sizeof row->detail, "Scales with FOV");
     else {
         if (r == DISTANT && !g_value[r]) { put(row->detail, sizeof row->detail, "Off"); return 1; }
-        put_int(row->detail, sizeof row->detail, r == GUNS ? g_value[r] / 100 : g_value[r]);
+        put_int(row->detail, sizeof row->detail, r == GUNS ? g_value[r] / 100 : r == WEAPON ? 10 * g_value[r] : g_value[r]);
         put(row->detail, sizeof row->detail, r == FOV ? "" : r == GUNS || r == DISTANT ? "x" : "%");
     }
     return 1;
@@ -2240,7 +2277,112 @@ static int hook_change(int category, int index, int step)
 {
     const int r = own_row(category, index);
     if (r < 0) return ((int (*)(int, int, int))ORIG(2))(category, index, step);
-    return step_row(r, step, r == WEAPON || r == FLASH || r == METER || r == GROWTH);
+    return step_row(r, step, r == FLASH || r == METER || r == GROWTH || r == CENTER || r == ARMOR);
+}
+
+/* ---- the bots' levels ----
+ * The game has five difficulties for bots, and on nearly all of them they hardly ever miss: what a level changes is how fast they are
+ * and what they know. Here there are eight, each with one of the game's five and an aim of its own. The game keeps its five, for each
+ * bot and for all (g_base + 0x265c5e0); which of ours it stands for is kept here. These come before the game's own answers to the
+ * lobby's menus (bots.s). Only the host of a game moves its bots, so only the host's levels count. */
+#define BOTS_ORIG(k) (g_base + 0xf95698 + 28 * (k) + 20)
+enum { BOTS_PAGE = 0x1000, EACH_PAGE = 0x1001, FOR_ALL = 0x1001, FOR_ONE = 0x1010, BOTS = 15, ITS_VALUE = 0x10a, ITS_NAME = 0x29c, ITS_ABOUT = 0x29e, LEVELS = 8 };
+static const struct { const char *name, *big; int game; float sway; const char *about; } k_levels[LEVELS] = { /* sway: times the game's own */
+    { "Recruit", "RECRUIT", 0, 10.0f, "Slow to react, and they miss most of their shots. Good for a first game or for practice." },
+    { "Easy", "EASY", 0, 4.0f, "Slow to react. They hit you up close, but rarely from far away." },
+    { "Casual", "CASUAL", 1, 7.0f, "They play like Normal, but miss about half of their shots from far away." },
+    { "Normal", "NORMAL", 1, 4.7f, "A fair fight. They use grenades and play for the objective, and miss now and then." },
+    { "Heroic", "HEROIC", 2, 6.5f, "Quick and well coordinated, with good aim." },
+    { "Legendary", "LEGENDARY", 3, 8.0f, "Very quick, and they seldom miss. They work together and go for the best weapons." },
+    { "Mythic", "MYTHIC", 4, 4.0f, "React at once, and hardly ever miss." },
+    { "Nightmare", "NIGHTMARE", 4, 1.0f, "Like Mythic, with perfect aim." } };
+static const u8 k_usual[5] = { 1, 3, 4, 5, 6 }; /* for each of the game's five */
+static int g_own_level[BOTS]; /* for each bot that has its own; the one for all is kept with the settings */
+struct bot { u8 active; int id, difficulty, team; u8 custom; unsigned short name[16]; };
+static struct bot *bots(void) { _Static_assert(sizeof(struct bot) == 0x34, "bot"); return (struct bot *)(g_base + 0x265c5f0); }
+static void bots_ready(void) { ((void (*)(void))(g_base + 0xf8efd4))(); }
+static int fits(int level, int game) { return level >= 0 && level < LEVELS && k_levels[level].game == game ? level : k_usual[game < 0 ? 0 : game > 4 ? 4 : game]; }
+static int level_for_all(void) { return fits(g_value[LEVEL], *(const int *)(g_base + 0x265c5e8)); }
+static int level_of(const struct bot *b)
+{
+    const long at = b - bots();
+    return b->custom && at >= 0 && at < BOTS ? fits(g_own_level[at], b->difficulty) : fits(g_value[LEVEL], b->difficulty);
+}
+static int say(unsigned short *out, int room, const char *text)
+{
+    if (!out || room <= 0) return 0;
+    int i = 0;
+    for (; text[i] && i < room - 1; i++) out[i] = (u8)text[i];
+    out[i] = 0;
+    return 1;
+}
+static int say_default(unsigned short *out, int room, int about)
+{
+    char text[64] = "";
+    put(text, sizeof text, about ? "Use the default Bot Difficulty (" : "Default ("); put(text, sizeof text, k_levels[level_for_all()].name); put(text, sizeof text, about ? ")." : ")");
+    return say(out, room, text);
+}
+static int bots_text(int page, const void *game, int row, int what, unsigned short *out, int room)
+{
+    bots_ready();
+    if (what == ITS_VALUE || what == ITS_ABOUT) {
+        if (page == BOTS_PAGE && row == 1) return say(out, room, what == ITS_VALUE ? k_levels[level_for_all()].name : k_levels[level_for_all()].about);
+        const int at = page == EACH_PAGE ? ((int (*)(int))(g_base + 0xf95048))(row) : -1; /* which bot */
+        if (at >= 0 && at < BOTS) {
+            const struct bot *const b = bots() + at;
+            return what == ITS_VALUE && !b->custom ? say_default(out, room, 0) : say(out, room, what == ITS_VALUE ? k_levels[level_of(b)].name : k_levels[level_of(b)].about);
+        }
+    }
+    return ((int (*)(int, const void *, int, int, unsigned short *, int))BOTS_ORIG(0))(page, game, row, what, out, room) & 1;
+}
+static int bots_setting(int page, const void *game, int row, int *setting, int *list, int *chosen)
+{
+    int which = -1;
+    if (!(((int (*)(int, const void *, int, int *, int *, int *))BOTS_ORIG(1))(page, game, row, &which, list, chosen) & 1)) return 0;
+    if (setting) *setting = which;
+    if (chosen && which == FOR_ALL) *chosen = level_for_all();
+    else if (chosen && which >= FOR_ONE && which < FOR_ONE + BOTS && bots()[which - FOR_ONE].custom) *chosen = 1 + level_of(bots() + which - FOR_ONE);
+    return 1;
+}
+static int bots_choice(int setting, int choice, int what, unsigned short *out, int room)
+{
+    const int one = setting >= FOR_ONE && setting < FOR_ONE + BOTS;
+    if (setting != FOR_ALL && !one) return ((int (*)(int, int, int, unsigned short *, int))BOTS_ORIG(2))(setting, choice, what, out, room) & 1;
+    bots_ready();
+    if (choice < 0 || choice >= LEVELS + one || (what != ITS_NAME && what != ITS_ABOUT)) return 0;
+    if (one && !choice) return say_default(out, room, what == ITS_ABOUT);
+    return say(out, room, what == ITS_NAME ? k_levels[choice - one].name : k_levels[choice - one].about);
+}
+static int bots_set(int setting, int choice)
+{
+    typedef int (*set_fn)(int, int);
+    const int one = setting >= FOR_ONE && setting < FOR_ONE + BOTS, level = choice - one;
+    if ((setting != FOR_ALL && !one) || (one && !choice)) return ((set_fn)BOTS_ORIG(3))(setting, choice) & 1;
+    if (level < 0 || level >= LEVELS) return 0;
+    if (one) g_own_level[setting - FOR_ONE] = level;
+    else if (g_value[LEVEL] != level) { g_value[LEVEL] = level; save(); }
+    return ((set_fn)BOTS_ORIG(3))(setting, k_levels[level].game + one) & 1;
+}
+__attribute__((visibility("hidden"))) int bot_first(void) { return k_levels[g_value[LEVEL]].game; } /* the game's own for all, as the lobby is first set up */
+__attribute__((visibility("hidden"))) const char *bot_name(const struct bot *b) { return k_levels[level_of(b)].big; }
+__attribute__((visibility("hidden"))) char *g_next; /* where hook_next goes on */
+__attribute__((visibility("hidden"))) int bot_next(struct bot *b)
+{
+    const int level = (level_of(b) + 1) % LEVELS;
+    const long at = b - bots();
+    if (at >= 0 && at < BOTS) g_own_level[at] = level;
+    b->custom = 1;
+    return k_levels[level].game;
+}
+/* In a game a bot is known by its player's number, which the lobby gave it: "H3BOT", 1, and which one it is. */
+__attribute__((visibility("hidden"))) float bot_sway(const u8 *player, int difficulty, float sway)
+{
+    static const u8 mark[6] = { 'H', '3', 'B', 'O', 'T', 1 };
+    int level = fits(-1, difficulty), same = 1;
+    for (int i = 0; i < 6; i++) same &= player[8 + i] == mark[i];
+    const int at = player[15] - 1;
+    if (same && at >= 0 && at < BOTS && bots()[at].active && bots()[at].difficulty == difficulty) level = level_of(bots() + at);
+    return sway * k_levels[level].sway;
 }
 
 /* ---- soft edges while aiming ----
@@ -2761,6 +2903,7 @@ __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_
     g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble; g_levels[6] = device; g_levels[7] = meter;
 }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_reticle(void **env, void *cls, int size, int growth) { g_reticle_size = size; g_growth = growth; }
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_extras(void **env, void *cls, int center, int armor, int level) { g_center = center; g_armor = armor; g_level = level; }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_vibration(void **env, void *cls, int by) { g_vibrate = by; }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Shake_found(void **env, void *cls) { g_motor = 1; }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_aiming(void **env, void *cls, int when, int gyro)
@@ -2771,7 +2914,7 @@ __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6], g_levels[7], g_aiming[0], g_aiming[1], g_vibrate, g_reticle_size, g_growth };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6], g_levels[7], g_aiming[0], g_aiming[1], g_vibrate, g_reticle_size, g_growth, g_center, g_armor, g_level };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");
@@ -2785,9 +2928,13 @@ int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void
         const int ok = in[i] >= k_rows[i].low && in[i] <= k_rows[i].high && (in[i] - k_rows[i].low) % k_rows[i].step == 0;
         g_value[i] = ok ? in[i] : k_rows[i].fallback;
     }
+    if (g_value[WEAPON] > 0 && g_value[WEAPON] < WEAPON_LEAST) g_value[WEAPON] = 10; /* 1 was once the standard size */
     publish();
+    g_unlock = g_base + 0x9d5460;
     g_hooks[0] = hook_count; g_hooks[1] = hook_read; g_hooks[2] = hook_change; g_hooks[3] = hook_loop; g_hooks[4] = hook_cap; g_hooks[5] = hook_tab; g_hooks[6] = hook_fire; g_hooks[7] = hook_mix; g_hooks[8] = hook_simple; g_hooks[9] = hook_speed; g_hooks[10] = hook_delay; g_hooks[11] = hook_clear; g_hooks[12] = hook_bob;
-    g_hooks[13] = hook_settle; g_hooks[14] = hook_pose; g_hooks[15] = hook_reticle; g_hooks[16] = hook_shot; g_hooks[17] = hook_spread; g_hooks[18] = hook_born; g_hooks[19] = rumbled;
+    g_hooks[13] = hook_settle; g_hooks[14] = hook_pose; g_hooks[15] = hook_reticle; g_hooks[16] = hook_shot; g_hooks[17] = hook_spread; g_hooks[18] = hook_born; g_hooks[19] = rumbled; g_hooks[20] = hook_unlock; g_hooks[21] = hook_dress;
+    g_next = g_base + 0xf96a24;
+    g_hooks[22] = bots_text; g_hooks[23] = bots_setting; g_hooks[24] = bots_choice; g_hooks[25] = bots_set; g_hooks[26] = hook_name; g_hooks[27] = hook_next; g_hooks[28] = hook_sway; g_hooks[29] = hook_first;
     __atomic_store_n(&g_pad->hooks, (void *const *)g_hooks, __ATOMIC_RELEASE);
     extend_input();
     if (!extend_hud()) __android_log_write(5, "Halo3Tuning", "No soft edges while aiming");

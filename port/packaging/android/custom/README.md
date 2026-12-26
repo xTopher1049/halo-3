@@ -8,7 +8,7 @@ What the mod adds is listed on the [main page](../../../../README.md).
 
 ## Settings
 
-In the game's settings, and in the launcher's Settings:
+In the game's settings, and in the launcher's Settings (all but Bot Difficulty):
 
 | Page | Setting | Choices | Default |
 |---|---|---|---|
@@ -25,11 +25,14 @@ In the game's settings, and in the launcher's Settings:
 | Game Controls | Device Strength | 25 to 100%, by 25% | 100% |
 | Game Controls | Controller Strength (USB controllers in Xbox mode) | 25 to 200%, by 25% | 100% |
 | Graphics | Field of View | 60 to 120 | 85 |
-| Graphics | Weapon Size | Scales with FOV, or the same at any FOV | Scales with FOV |
+| Graphics | Weapon Size | Scales with FOV, or 50 to 150%, by 10% | Scales with FOV |
 | Graphics | Flashlight | Original, Realistic | Realistic |
 | Display | FPS Meter | Off, FPS, FPS + Graph | Off |
 | Display | Reticle Size | 50 to 200%, by 10% | 100% |
 | Display | Reticle Growth | Off, On | On |
+| Display | Centered Crosshair | Off, On | Off |
+| General | Unlock All Armor | Off, On | On |
+| Bots, in a custom game's options | Bot Difficulty | Recruit, Easy, Casual, Normal, Heroic, Legendary, Mythic, Nightmare | Normal |
 | Audio & Network | Louder Weapons | 1x to 10x | 5x |
 | Audio & Network | Enhanced Weapon Effects | Off, 1x to 10x | 5x |
 | Audio & Network | Music / Dialogue / Footsteps Volume | 0 to 200%, by 10% | 100% |
@@ -57,7 +60,7 @@ build, and publish a release whose tag is the app's version, such as `v0.13.5.2`
 
 - `patch.py`: applies the changes to the APK
 - `src/tuning.c`, `src/tables.h`: the settings and everything they do in the game
-- `src/stick.s`, `src/hooks.s`, `src/more.s`, `src/cap.s`: the small pieces that connect the game to `tuning.c`. Where `tuning.c`
+- `src/stick.s`, `src/hooks.s`, `src/more.s`, `src/bots.s`, `src/cap.s`: the small pieces that connect the game to `tuning.c`. Where `tuning.c`
   is not loaded, they do what the game did before
 - `src/xma_decoder.c`, `src/xma_decoder.h`, `src/wmapro_tables.h`: the port's own audio decoder, copied from `port/sdk/audio` (LGPL 2.1 or
   later). It reads the rattle of a sprinter's gear from the player's own `shared.map`; no game audio is in the mod

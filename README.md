@@ -52,8 +52,20 @@ This one is always on, and only for players. Enemies and marines fire their Magn
 ### Reticle
 - **Reticle Growth:** the reticle grows as your gun gets less accurate and shrinks back as it recovers. **This isn't a made-up animation.** Halo 3's own code already tracks how far each gun's shots can stray, moment to moment, and uses it for every bullet you fire. The original just never showed you. The mod reads that same live value and sizes the reticle to match, on the same scale for every gun: holding the trigger on an Assault Rifle nearly doubles it, while a Battle Rifle's barely moves. It only changes what you see. On by default.
 - **Reticle Size:** 50 to 200%. Scopes stay as they are.
+- **Centered Crosshair:** Halo 3 has the crosshair below the middle of the screen. This puts it in the exact middle, with your gun and scopes lined up to match. On foot only, and off by default.
 
-Both are under Display.
+All three are under Display. They only change what you see, so players in one game can choose differently.
+
+### Bots
+- **Eight difficulty levels** instead of five: Recruit, Easy, Casual, Normal, Heroic, Legendary, Mythic and Nightmare.
+- **They miss more:** the original bots hit almost every shot, even on Normal. Now each level is a real step, from about 1 in 20 shots at 25 m on Recruit to nearly all on Legendary. Nightmare still has the original aim.
+- **Normal is the default,** and the game remembers the level you choose.
+- **Different armor:** each bot wears one of 12 matching sets, instead of all looking the same.
+
+The setting is Bot Difficulty, under Bots in a custom game's options. You can also give each bot its own level. Only the host's choice counts. These are the multiplayer bots; the campaign's enemies are as before.
+
+### Armor
+**Unlock All Armor** lets you wear every piece in multiplayer, earned or not. It doesn't touch your achievements or progress. It is on by default, under General.
 
 ### Movement and controls
 
@@ -83,7 +95,7 @@ It is on by default. To go back to the original, set Flashlight to Original unde
 
 ### Graphics
 - **Field of view:** 60 to 120. The default is 85; the original is 70.
-- **Weapon size:** scales with the field of view by default, or stays the same at any.
+- **Weapon size:** scales with the field of view by default, or stays at one size, from 50 to 150%.
 - **FPS meter:** shows the frame rate in the corner of the screen, alone or with a graph of how long each frame took over the last 3 seconds. It is off by default, under Display.
 
 ### Sound
@@ -117,6 +129,10 @@ Everyone should run this same version and use the same Aim Style.
 Like my work? [Buy me a coffee!](https://buymeacoffee.com/xtopher) ☕ Got an idea to make it better? I'm open to suggestions.
 
 Tips go to me for the mod, not to the original project.
+
+## Thanks
+
+The ideas for the centered crosshair, unlocking all armor and dressing the bots in matching sets came from [Comfy Halo 3](https://github.com/lflo5727/Comfy-Halo3), a Linux version with its own changes.
 
 ## Building it yourself
 

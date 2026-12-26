@@ -7,7 +7,7 @@
  ldr x16, [x16, #(8*\n)]
  br x16
 .endm
-.globl more_rumble, more_settle, more_pose, more_reticle, more_shot, more_spread, more_born, more_range, more_cone, more_choice
+.globl more_rumble, more_settle, more_pose, more_reticle, more_shot, more_spread, more_born, more_range, more_cone, more_choice, more_center, more_dress, more_unlock
  // In place of the call to 0x116ac30 (0x11a271c): (player, strong motor, weak motor), which only says whether there is a controller.
 more_rumble: go 19, 1f
 1: b rumble_plain
@@ -63,3 +63,18 @@ more_choice: ldrsh w1, [x8, #0x24]
  cbnz w17, 2f
 1: mov w1, wzr
 2: b choice_back
+ // In place of `ldr s0, [x8, #0x1c]` (0x8261b0), how far below the middle the first person view has the crosshair: none of it when
+ // it is to be centered. s1 is free.
+more_center: ldr s0, [x8, #0x1c]
+ adrp x16, pad
+ ldr s1, [x16, #0x470]
+ fmul s0, s0, s1
+ ret
+ // In place of `strh wzr, [x19, #0x3c]` (0xf9388c), the end of a lobby bot's name tag: x19 the bot, w20 its number.
+more_dress: strh wzr, [x19, #0x3c]
+ go 21, 1f
+1: ret
+ // In place of the first instruction of the check whether a piece of armor has been earned (0x9d545c), reached by b.
+more_unlock: go 20, unlock_plain
+unlock_plain: stp x30, x19, [sp, #-0x10]!
+ b unlock_back

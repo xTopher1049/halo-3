@@ -31,7 +31,7 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, GOLD = 0xffefc477, TEXT = 0xffedf4f8, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device, vibration, meter, reticle, growth, gyroWhen, flipGyro;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device, vibration, meter, reticle, growth, center, armor, gyroWhen, flipGyro;
     private static Switch intro;
     private static File file;
 
@@ -39,6 +39,7 @@ public final class Tuning {
     static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble, int device, int meter);
     static native void vibration(int by);
     static native void reticle(int size, int growth);
+    static native void extras(int center, int armor, int level);
     static native void aiming(int when, int gyro);
     static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
@@ -96,6 +97,11 @@ public final class Tuning {
         boolean off = p.getProperty("gyroaim") == null && x == 0 && y == 0;
         return new int[] {off ? 0 : value(p, "gyroaim", 1, 0, 2), off ? 4 : x, off ? 4 : y};
     }
+    /** The weapon's size: 0 goes with the field of view, else tenths, from 5. It was once 1 for the standard size. */
+    private static int weapon(Properties p) {
+        int w = value(p, "weapon", 0, 0, 15);
+        return w > 0 && w < 5 ? 10 : w;
+    }
     private static int value(Properties p, String key, int fallback, int low, int high) {
         try { return Math.max(low, Math.min(high, Integer.parseInt(p.getProperty(key, "").trim()))); }
         catch (NumberFormatException e) { return fallback; }
@@ -139,7 +145,7 @@ public final class Tuning {
             Properties p = load(file(a));
             int l = value(p, "left", 5, 0, MAX_DEAD_ZONE), r = value(p, "right", 5, 0, MAX_DEAD_ZONE);
             int f = value(p, "fov", 85, MIN_FOV, MAX_FOV);
-            int w = value(p, "weapon", 0, 0, 1), g = guns(p);
+            int w = weapon(p), g = guns(p);
             String list = "";
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
@@ -147,6 +153,7 @@ public final class Tuning {
             int[] gyro = gyro(p), shake = vibration(p, a);
             vibration(shake[0]);
             reticle(10 * Math.round(value(p, "reticle", 100, 50, 200) / 10f), value(p, "growth", 1, 0, 1));
+            extras(value(p, "center", 0, 0, 1), value(p, "armor", 1, 0, 1), value(p, "botlevel", 3, 0, 7));
             levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro[1], gyro[2], shake[2], shake[1], value(p, "meter", 0, 0, 2));
             aiming(gyro[0], value(p, "flipgyro", 0, 0, 3));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
@@ -492,8 +499,9 @@ public final class Tuning {
         right = row(a, form, "Right stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "right", 5, 0, MAX_DEAD_ZONE));
         String[] flips = {"Off", "Vertical", "Horizontal", "Both"};
         fov = row(a, form, "Field of view (70\u00b0 is standard)", MIN_FOV, MAX_FOV, "\u00b0", value(p, "fov", 85, MIN_FOV, MAX_FOV));
-        weapon = spinner(a, form, "Weapon size on screen",
-                new String[] {"Scales with FOV", "Same as standard"}, value(p, "weapon", 0, 0, 1));
+        String[] weapons = new String[12];
+        for (int i = 0; i < weapons.length; i++) weapons[i] = i == 0 ? "Scales with FOV" : 10 * (i + 4) + "%";
+        weapon = spinner(a, form, "Weapon size on screen (100% is standard)", weapons, Math.max(0, weapon(p) - 4));
         String[] volumes = new String[10];
         for (int i = 0; i < volumes.length; i++) volumes[i] = (i + 1) + "x";
         guns = spinner(a, form, "Louder weapons (1x is standard)", volumes, guns(p) / 100 - 1);
@@ -510,6 +518,8 @@ public final class Tuning {
         for (int i = 0; i < sizes.length; i++) sizes[i] = 50 + 10 * i + "%";
         reticle = spinner(a, form, "Reticle size (100% is standard)", sizes, Math.round((value(p, "reticle", 100, 50, 200) - 50) / 10f));
         growth = spinner(a, form, "Reticle growth (as shots stray)", new String[] {"Off", "On"}, value(p, "growth", 1, 0, 1));
+        center = spinner(a, form, "Centered crosshair", new String[] {"Off (standard)", "On"}, value(p, "center", 0, 0, 1));
+        armor = spinner(a, form, "Unlock all armor", new String[] {"Off (standard)", "On"}, value(p, "armor", 1, 0, 1));
         meter = spinner(a, form, "FPS meter (top left corner)", new String[] {"Off", "FPS", "FPS + Graph"}, value(p, "meter", 0, 0, 2));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
@@ -640,7 +650,7 @@ public final class Tuning {
         p.setProperty("left", "" + left.getSelectedItemPosition());
         p.setProperty("right", "" + right.getSelectedItemPosition());
         p.setProperty("fov", "" + (MIN_FOV + fov.getSelectedItemPosition()));
-        p.setProperty("weapon", "" + weapon.getSelectedItemPosition());
+        p.setProperty("weapon", "" + (weapon.getSelectedItemPosition() == 0 ? 0 : 4 + weapon.getSelectedItemPosition()));
         p.setProperty("guns", "" + (100 + 100 * guns.getSelectedItemPosition()));
         p.setProperty("tap", "" + tap.getSelectedItemPosition());
         p.setProperty("aim", "" + aim.getSelectedItemPosition());
@@ -660,6 +670,9 @@ public final class Tuning {
         p.setProperty("device", "" + (1 + device.getSelectedItemPosition()));
         p.setProperty("reticle", "" + (50 + 10 * reticle.getSelectedItemPosition()));
         p.setProperty("growth", "" + growth.getSelectedItemPosition());
+        p.setProperty("center", "" + center.getSelectedItemPosition());
+        p.setProperty("armor", "" + armor.getSelectedItemPosition());
+        p.setProperty("botlevel", "" + value(load(file), "botlevel", 3, 0, 7)); // chosen in the lobby, not here
         p.setProperty("meter", "" + meter.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());

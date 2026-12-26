@@ -275,3 +275,87 @@ hook_born:
  ldp x8, x9, [sp, #16]
  ldp x29, x30, [sp], #32
  ret
+ // Before the check whether a piece of armor has been earned (0x9d545c): x0 the player's profile, w1 the piece. Yes when all are unlocked.
+.globl hook_unlock
+.hidden hook_unlock
+hook_unlock:
+ stp x29, x30, [sp, #-32]!
+ mov x29, sp
+ stp x0, x1, [sp, #16]
+ bl unlocked
+ cbnz w0, 1f
+ ldp x0, x1, [sp, #16]
+ ldp x29, x30, [sp], #32
+ adrp x16, g_unlock
+ ldr x16, [x16, :lo12:g_unlock]
+ stp x30, x19, [sp, #-0x10]! // what stood there
+ br x16
+1: ldp x29, x30, [sp], #32
+ ret
+ // Once a bot in a lobby is set up (more_dress): x19 the bot, w20 its number; w8 to w14 are in use.
+.globl hook_dress
+.hidden hook_dress
+hook_dress:
+ stp x29, x30, [sp, #-80]!
+ mov x29, sp
+ stp x8, x9, [sp, #16]
+ stp x10, x11, [sp, #32]
+ stp x12, x13, [sp, #48]
+ str x14, [sp, #64]
+ mov x0, x19
+ mov w1, w20
+ bl dress
+ ldp x8, x9, [sp, #16]
+ ldp x10, x11, [sp, #32]
+ ldp x12, x13, [sp, #48]
+ ldr x14, [sp, #64]
+ ldp x29, x30, [sp], #80
+ ret
+ // The bots' levels (bots.s). The name of a bot's level for the box for one player: x22 the bot, the answer goes in x3; x0 and x2 stay.
+.globl hook_name
+.hidden hook_name
+hook_name:
+ stp x29, x30, [sp, #-32]!
+ mov x29, sp
+ stp x0, x2, [sp, #16]
+ mov x0, x22
+ bl bot_name
+ mov x3, x0
+ ldp x0, x2, [sp, #16]
+ ldp x29, x30, [sp], #32
+ ret
+ // The next level for the bot x21, which the game then writes down (0xf96a24): w8 its difficulty, w10 1.
+.globl hook_next
+.hidden hook_next
+hook_next:
+ mov x0, x21
+ bl bot_next
+ mov w8, w0
+ mov w10, #1
+ adrp x16, g_next
+ ldr x16, [x16, :lo12:g_next]
+ br x16
+ // How far a bot's aim sways: x22 its player, s0 what its difficulty says, x0 an argument of the call that follows.
+.globl hook_sway
+.hidden hook_sway
+hook_sway:
+ stp x29, x30, [sp, #-32]!
+ mov x29, sp
+ str x0, [sp, #16]
+ ldr w1, [sp, #(32+0x144)]
+ mov x0, x22
+ bl bot_sway
+ ldr x0, [sp, #16]
+ ldp x29, x30, [sp], #32
+ str s0, [sp, #0x1c0]
+ ret
+ // The bots' difficulty at the start, in w8; the game's own registers are not in use there.
+.globl hook_first
+.hidden hook_first
+hook_first:
+ stp x29, x30, [sp, #-16]!
+ mov x29, sp
+ bl bot_first
+ mov w8, w0
+ ldp x29, x30, [sp], #16
+ ret

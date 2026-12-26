@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt (0.13.5 only; run by build.sh)"""
+"""patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt bots.bin bots.txt (0.13.5 only; run by build.sh)"""
 import os,sys,struct,zipfile,zlib,hashlib
-src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
+src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; bots=open(sys.argv[10],'rb').read(); BOTS={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[11]))}; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
-MOD='8' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
+MOD='9' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
 REPO='xTopher1049/Halo3-TophersMod' # where the launcher looks for updates
 def patch_so(b):
     assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'
@@ -47,7 +47,21 @@ def patch_so(b):
         put(va,0x94000000|((MORE['more_'+name]-va)>>2&0x3ffffff))
     assert w(0x11a271c)==0x97ff2145; put(0x11a271c,0x94000000|((MORE['more_rumble']-0x11a271c)>>2&0x3ffffff)) # the motors of a controller
     assert w(0x11a26f8)==0x97ff43ba; put(0x11a26f8,0x52800020) # whether the game's Controller Rumble is on: Vibration, in the helper, decides
+    for va,old,name in ((0x8261b0,0xbd401d00,'center'),(0xf9388c,0x79007a7f,'dress')): # the crosshair's height, and a bot's armor
+        assert w(va)==old,(hex(va),hex(w(va)))
+        put(va,0x94000000|((MORE['more_'+name]-va)>>2&0x3ffffff))
+    assert w(0x9d545c)==0xa9bf4ffe; put(0x9d545c,0x14000000|((MORE['more_unlock']-0x9d545c)>>2&0x3ffffff)) # whether a piece of armor has been earned
     assert w(0xa24c98)==0x79c04901; put(0xa24c98,0x14000000|((MORE['more_choice']-0xa24c98)>>2&0x3ffffff)) # where some dialogs start
+    # the bots' levels (bots.s), in the place of three functions that nothing uses
+    cave,size=0xf95698,0x334
+    assert hashlib.sha256(b[cave-T:cave-T+size]).hexdigest()=='d11bd613f47cf06a4a2c69b1852a37618f8511b1a26727ab177a20132700d954' and len(bots)<=size
+    b[cave-T:cave-T+size]=bots+b'\0'*(size-len(bots))
+    for i,(f,first) in enumerate(((0xf945e0,0xd10583ff),(0xf95430,0xf81c0ffe),(0xf959cc,0xd10543ff),(0xf95fdc,0xd103c3ff))):
+        assert w(f)==first==struct.unpack_from('<I',bots,28*i+20)[0],(hex(f),hex(w(f)),hex(first))
+        put(f,0x14000000|((cave+28*i-f)>>2&0x3ffffff))
+    for va,old,name in ((0xf9674c,0x8b080123,'name'),(0xf969f8,0xb9400aa8,'next'),(0xfb3650,0xbd01c3e0,'sway'),(0xf8f0e8,0x52800048,'first')):
+        assert w(va)==old,(hex(va),hex(w(va))); put(va,0x94000000|((BOTS['bots_'+name]-va)>>2&0x3ffffff))
+    assert w(0xa2e16c)==0x528000a0 and w(0xa2e180)==0x528000c8; put(0xa2e16c,0x52800100); put(0xa2e180,0x52800128) # eight levels for all bots, and for one also the default
     # waits up to 100 ms were left out; now up to 20 (sound_delay leaves out the rest for anything but guns)
     assert w(0xe6b678)==0x7101969f; put(0xe6b678,0x7100569f)
     # the main menu's last entry, for leaving, stays on (it switches off the one after it, which is off anyway)
@@ -63,7 +77,7 @@ def patch_so(b):
     ph=64+56*4; t,f,off,va,_,fs,ms,al=struct.unpack_from('<IIQQQQQQ',b,ph)
     assert (t,off,va,fs)==(1,0x1277000,0x1283000,0xdf460)
     struct.pack_into('<Q',b,ph+32,fs+0x20)
-    struct.pack_into('<hhffI16x',b,off+fs,1638,1638,1.0,1.22173047,0x3b465a44)
+    struct.pack_into('<hhffIff8x',b,off+fs,1638,1638,1.0,1.22173047,0x3b465a44,1.0,1.0)
     return bytes(b)
 
 def patch_xml(d,m,A=8,more=()):

@@ -16,8 +16,12 @@ ld.lld -o hooks.elf hooks.o -Ttext=0x9b8264 --defsym=pad=0x1362000 --defsym=f0=0
 llvm-objcopy-18 -O binary -j .text hooks.elf hooks.bin 2>/dev/null || llvm-objcopy -O binary -j .text hooks.elf hooks.bin
 # and the later ones, in the place of a function that nothing uses
 clang --target=aarch64-linux-android28 -c "$here/src/more.s" -o more.o
-ld.lld -o more.elf more.o -Ttext=0x7be95c --defsym=pad=0x1362000 --defsym=frame=0x7f00a8 --defsym=choice_back=0xa24c9c --defsym=rumble_plain=0x116ac30 -e more_settle
+ld.lld -o more.elf more.o -Ttext=0x7be95c --defsym=pad=0x1362000 --defsym=frame=0x7f00a8 --defsym=choice_back=0xa24c9c --defsym=rumble_plain=0x116ac30 --defsym=unlock_back=0x9d5460 -e more_settle
 llvm-objcopy-18 -O binary -j .text more.elf more.bin 2>/dev/null || llvm-objcopy -O binary -j .text more.elf more.bin
+clang --target=aarch64-linux-android28 -c "$here/src/bots.s" -o bots.o
+ld.lld -o bots.elf bots.o -Ttext=0xf95698 --defsym=pad=0x1362000 --defsym=ready=0xf8efd4 $(grep -oE "a_[0-9a-f]+" "$here/src/bots.s" | sort -u | sed "s/a_\(.*\)/--defsym=a_\1=0x\1/") -e start
+llvm-objcopy-18 -O binary -j .text bots.elf bots.bin 2>/dev/null || llvm-objcopy -O binary -j .text bots.elf bots.bin
+llvm-nm bots.elf | awk '/bots_/{print $1, $3}' > bots.txt
 llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
@@ -108,5 +112,5 @@ s+='''
 open(f,'w').write(s)
 P
 apktool b -o rebuilt.apk s >/dev/null 2>&1; unzip -qo rebuilt.apk classes.dex
-python3 "$here/patch.py" "$in" u.apk stick.bin hooks.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt
+python3 "$here/patch.py" "$in" u.apk stick.bin hooks.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt bots.bin bots.txt
 apksigner sign --ks "$ks" --ks-pass env:KEYSTORE_PASS --v1-signing-enabled false --v4-signing-enabled false --min-sdk-version 28 --out "$out" u.apk
