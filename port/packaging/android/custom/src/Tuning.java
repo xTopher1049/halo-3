@@ -31,12 +31,12 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyro, rumble;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
-    static native void levels(int music, int voices, int footsteps, int gyro, int rumble);
+    static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble);
     static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
     static native boolean menu();
@@ -69,6 +69,11 @@ public final class Tuning {
             if ("1".equals(p.getProperty("distance"))) p.remove("distance");
         }
         return p;
+    }
+    /** By 25%. It was one setting for both ways before, "gyro": 0 off, then 50% and 25% more for each. */
+    private static int gyro(Properties p, String key) {
+        int both = value(p, "gyro", 3, 0, 11);
+        return value(p, key, both == 0 ? 0 : both + 1, 0, 12);
     }
     private static int value(Properties p, String key, int fallback, int low, int high) {
         try { return Math.max(low, Math.min(high, Integer.parseInt(p.getProperty(key, "").trim()))); }
@@ -118,7 +123,7 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), value(p, "gyro", 3, 0, 11), value(p, "rumble", 4, 0, 8));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
             if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); }
@@ -346,9 +351,10 @@ public final class Tuning {
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
-        String[] speeds = new String[12];
-        for (int i = 0; i < speeds.length; i++) speeds[i] = i == 0 ? "Off" : 25 + 25 * i + "%";
-        gyro = spinner(a, form, "Gyro aiming (while aiming down sights)", speeds, value(p, "gyro", 3, 0, 11));
+        String[] speeds = new String[13];
+        for (int i = 0; i < speeds.length; i++) speeds[i] = i == 0 ? "Off" : 25 * i + "%";
+        gyroX = spinner(a, form, "Gyro horizontal (while aiming down sights)", speeds, gyro(p, "gyrox"));
+        gyroY = spinner(a, form, "Gyro vertical (while aiming down sights)", speeds, gyro(p, "gyroy"));
         recoil = spinner(a, form, "Recoil", new String[] {"Off (standard)", "On (your aim climbs)"}, value(p, "recoil", 1, 0, 1));
         String[] shakes = new String[9];
         for (int i = 0; i < shakes.length; i++) shakes[i] = i == 0 ? "Off" : 25 * i + "%";
@@ -459,7 +465,8 @@ public final class Tuning {
         p.setProperty("voices", "" + 10 * voices.getSelectedItemPosition());
         p.setProperty("footsteps", "" + 10 * footsteps.getSelectedItemPosition());
         p.setProperty("sights", "" + sights.getSelectedItemPosition());
-        p.setProperty("gyro", "" + gyro.getSelectedItemPosition());
+        p.setProperty("gyrox", "" + gyroX.getSelectedItemPosition());
+        p.setProperty("gyroy", "" + gyroY.getSelectedItemPosition());
         p.setProperty("rumble", "" + rumble.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());

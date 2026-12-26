@@ -13,7 +13,7 @@ extern int ioctl(int,int,...); extern void *malloc(u64); extern void free(void*)
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO, RUMBLE, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, COUNT };
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
@@ -32,11 +32,12 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "music", "Music Volume", "Music in the menus, levels and cutscenes. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "voices", "Dialogue Volume", "Everyone who speaks, in missions, cutscenes and battle. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "footsteps", "Footsteps Volume", "Everyone's footsteps, yours too, and the rattle of gear while sprinting. 100% is standard, 0% is off. Applies now.", 0, 200, 10, 100 },
-    { CONTROLS, "gyro", "GYRO AIMING", "Turn or tilt the device to fine-tune your aim while you hold the left trigger. The stick still works. Needs Aim Down Sights. Turn it off to play on a TV or a stand.", 0, 11, 1, 3 }, /* 0 off, then 50% and 25% more for each */
+    { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 }, /* by 25% */
+    { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "For controllers in Xbox mode on the USB port. Halo's own vibration setting has to be on too.", 0, 8, 1, 4 }, /* by 25% */
 };
 static int g_value[COUNT];
-static int g_levels[5] = { 100, 100, 100, 3, 4 }; /* music, voices, footsteps, gyro aiming and rumble, as they are to be at the start */
+static int g_levels[6] = { 100, 100, 100, 4, 4, 4 }; /* music, voices, footsteps, gyro aiming sideways and up, and rumble, as they are to be at the start */
 static char *g_base;
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
@@ -1708,8 +1709,8 @@ static void aim_by_gyro(char *user, int aiming, const char *tag, int level, doub
     const int left = __atomic_exchange_n(&g_turned[0], 0, __ATOMIC_RELAXED), up = __atomic_exchange_n(&g_turned[1], 0, __ATOMIC_RELAXED);
     const int fresh = time - before < 0.1 && time >= before; /* else it gathered while the game was paused */
     before = time;
-    if (!aiming || !fresh || !g_value[GYRO] || !tag) return;
-    float scale = (0.25f + 0.25f * (float)g_value[GYRO]) * 1e-6f;
+    if (!aiming || !fresh || !(g_value[GYRO_X] | g_value[GYRO_Y]) || !tag) return;
+    float scale = 0.25e-6f;
     if (level >= 0) { /* as the game works out how close a scope brings things; the closer, the slower */
         const int count = *(const short *)(tag + 0x33e);
         const float least = *(const float *)(tag + 0x340) > 0.0f ? *(const float *)(tag + 0x340) : 1.0f, most = *(const float *)(tag + 0x344) > 0.0f ? *(const float *)(tag + 0x344) : 1.0f;
@@ -1717,8 +1718,8 @@ static void aim_by_gyro(char *user, int aiming, const char *tag, int level, doub
         if (closer > SIGHTS_LONG) scale *= SIGHTS_LONG / closer;
     }
     float *const look = (float *)(user + 0xc); /* sideways, 0 to 2 pi and more to the left; up and down */
-    float yaw = look[0] + (float)left * scale;
-    const float full = 6.283185482f, pitch = look[1] + (float)up * scale;
+    float yaw = look[0] + (float)left * (float)g_value[GYRO_X] * scale;
+    const float full = 6.283185482f, pitch = look[1] + (float)up * (float)g_value[GYRO_Y] * scale;
     if (!(yaw > -full && yaw < 2.0f * full) || !(pitch > -10.0f && pitch < 10.0f)) return;
     look[0] = yaw < 0.0f ? yaw + full : yaw > full ? yaw - full : yaw;
     look[1] = clamp(pitch, -1.492256522f, 1.492256522f); /* a gun's own narrower limits come in at the next look, as with the stick */
@@ -2084,8 +2085,8 @@ static int extend_hud(void)
 }
 
 /* ---- Halo's own Game Controls page: our rows after Controller Rumble ---- */
-enum { OURS = 9, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
-static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO, RECOIL, RUMBLE };
+enum { OURS = 10, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
+static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO_X, GYRO_Y, RECOIL, RUMBLE };
 static int ours(int name) { return name >= ID_TITLE && name < ID_TITLE + OURS; }
 enum { TAB_LEFT = 2, TAB_RIGHT = 4 };
 enum { NAME = 0x29c, DESCRIPTION = 0x29e, DISPLAY_NAME = 0x10010, DISPLAY_GROUP = 0x10012, VALUE = 0x10a, ITEMS = 0x1010a };
@@ -2114,7 +2115,7 @@ static int sidebar_string_id(void *data, int element, int column, int *out)
         void *base = *(void **)((char *)data + 0x10);
         int name = -1;
         if ((METHOD(base, 0x68, string_id_fn)(base, element, NAME, &name) & 1) && ours(name)) {
-            *out = ID_VALUE + g_value[k_ours[name - ID_TITLE]] + (k_ours[name - ID_TITLE] == GYRO ? 0x300 : k_ours[name - ID_TITLE] == RUMBLE ? 0x400 : k_ours[name - ID_TITLE] == TAP || k_ours[name - ID_TITLE] == SPRINT || k_ours[name - ID_TITLE] == SIGHTS || k_ours[name - ID_TITLE] == RECOIL ? 0x100 : k_ours[name - ID_TITLE] == AIM ? 0x200 : 0);
+            *out = ID_VALUE + g_value[k_ours[name - ID_TITLE]] + (k_ours[name - ID_TITLE] >= GYRO_X ? 0x300 : k_ours[name - ID_TITLE] == TAP || k_ours[name - ID_TITLE] == SPRINT || k_ours[name - ID_TITLE] == SIGHTS || k_ours[name - ID_TITLE] == RECOIL ? 0x100 : k_ours[name - ID_TITLE] == AIM ? 0x200 : 0);
             return 1;
         }
     }
@@ -2129,9 +2130,8 @@ static int controls_text(void *screen, int id, unsigned short *out)
     else if (id >= ID_VALUE && id <= ID_VALUE + 50) { put_int(value, sizeof value, id - ID_VALUE); put(value, sizeof value, "%"); text = value; }
     else if (id == ID_VALUE + 0x100 || id == ID_VALUE + 0x101) text = id & 1 ? "ON" : "OFF";
     else if (id == ID_VALUE + 0x200 || id == ID_VALUE + 0x201) text = id & 1 ? "HALO CE" : "HALO 3";
-    else if (id == ID_VALUE + 0x300 || id == ID_VALUE + 0x400) text = "OFF";
-    else if (id > ID_VALUE + 0x400 && id <= ID_VALUE + 0x408) { put_int(value, sizeof value, 25 * (id - ID_VALUE - 0x400)); put(value, sizeof value, "%"); text = value; }
-    else if (id > ID_VALUE + 0x300 && id <= ID_VALUE + 0x30b) { put_int(value, sizeof value, 25 + 25 * (id - ID_VALUE - 0x300)); put(value, sizeof value, "%"); text = value; }
+    else if (id == ID_VALUE + 0x300) text = "OFF";
+    else if (id > ID_VALUE + 0x300 && id <= ID_VALUE + 0x30c) { put_int(value, sizeof value, 25 * (id - ID_VALUE - 0x300)); put(value, sizeof value, "%"); text = value; }
     if (!text) return ((int (*)(void *, int, unsigned short *))g_original[3])(screen, id, out);
     int i = 0;
     for (; text[i] && i < 1023; i++) out[i] = (u8)text[i];
@@ -2151,7 +2151,7 @@ static int controls_chosen(void *screen, const void *message, int list, void *it
 __attribute__((visibility("hidden"))) int tab_pressed(int name, int valid, int event)
 {
     if (!(valid & 1) || !ours(name)) return 0;
-    step_row(k_ours[name - ID_TITLE], event == TAB_RIGHT ? 1 : -1, k_ours[name - ID_TITLE] >= TAP && k_ours[name - ID_TITLE] != GYRO && k_ours[name - ID_TITLE] != RUMBLE);
+    step_row(k_ours[name - ID_TITLE], event == TAB_RIGHT ? 1 : -1, k_ours[name - ID_TITLE] >= TAP && k_ours[name - ID_TITLE] < GYRO_X);
     return 1;
 }
 /* ---- more rows on a page, and Exit Game in the main menu ----
@@ -2404,15 +2404,15 @@ __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_
     tilt(gravity, rotation, time, x, y, z);
 }
 /* Before `apply`, which takes them over. */
-__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro, int rumble)
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro_x, int gyro_y, int rumble)
 {
-    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro; g_levels[4] = rumble;
+    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble;
 }
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4] };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5] };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");
