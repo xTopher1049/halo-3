@@ -36,6 +36,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Louder guns:** 1x to 10x for everyone's guns, and for your reloading and handling. Your own are 40% louder than other people's.
 - **Distant gun effect:** other people's gunfire gets duller and echoes with distance, starting at 15 m.
 - **Spiker:** 30% louder.
+- **Volume settings:** separate ones for music, dialogue and footsteps, 0 to 200%.
 
 ### Menus and launcher
 - Exit Game in the main menu, and "Really exit?" on B or Back.

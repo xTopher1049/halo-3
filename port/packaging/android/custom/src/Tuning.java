@@ -27,11 +27,12 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
+    static native void levels(int music, int voices, int footsteps);
     static native boolean back();
     static native boolean menu();
     static native void prepare();
@@ -42,6 +43,13 @@ public final class Tuning {
     private static File file(Context c) { return new File(c.getFilesDir(), "tuning.properties"); }
     // Kept as a percentage, 100 to 1000; steps between whole multiples come from earlier builds.
     private static int guns(Properties p) { return Math.max(100, Math.min(1000, (value(p, "guns", 500, 100, 1000) + 50) / 100 * 100)); }
+    // A volume in percent, by tens.
+    private static int level(Properties p, String key) { return (value(p, key, 100, 0, 200) + 5) / 10 * 10; }
+    private static Spinner level(Activity a, LinearLayout form, String title, int now) {
+        String[] items = new String[21];
+        for (int i = 0; i < items.length; i++) items[i] = i == 0 ? "Off" : i * 10 + (i == 10 ? "% (standard)" : "%");
+        return spinner(a, form, title, items, now / 10);
+    }
     // 0 off, 1 on. Earlier builds kept a delay in ticks: 3 was off, 4 to 12 on.
     private static int tap(Properties p) { int t = value(p, "tap", 1, 0, 12); return t == 0 || t == 3 ? 0 : 1; }
     // 0 original, 1 realistic. Earlier builds had a wider 2.
@@ -105,6 +113,7 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
             if (result == 0 || result == 4) { watch(a); news(a); sounds(); }
@@ -290,6 +299,9 @@ public final class Tuning {
         String[] distances = new String[11];
         for (int i = 0; i < distances.length; i++) distances[i] = i == 0 ? "Off (original sound)" : i + "x";
         distance = spinner(a, form, "Distant gun effect (starts at 15 m)", distances, value(p, "distance", 5, 0, 10));
+        music = level(a, form, "Music volume", level(p, "music"));
+        voices = level(a, form, "Dialogue volume", level(p, "voices"));
+        footsteps = level(a, form, "Footsteps volume", level(p, "footsteps"));
         tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
         aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
@@ -398,6 +410,9 @@ public final class Tuning {
         p.setProperty("flash", "" + flash.getSelectedItemPosition());
         p.setProperty("sprint", "" + sprint.getSelectedItemPosition());
         p.setProperty("distance", "" + distance.getSelectedItemPosition());
+        p.setProperty("music", "" + 10 * music.getSelectedItemPosition());
+        p.setProperty("voices", "" + 10 * voices.getSelectedItemPosition());
+        p.setProperty("footsteps", "" + 10 * footsteps.getSelectedItemPosition());
         p.setProperty("sights", "" + sights.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());

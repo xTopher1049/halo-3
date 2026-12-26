@@ -23,6 +23,7 @@ In the game's settings, and in the launcher's Settings:
 | Graphics | Flashlight | Original, Realistic | Original |
 | Audio & Network | Louder Guns | 1x to 10x | 5x |
 | Audio & Network | Distant Gun Effect | Off, 1x to 10x | 5x |
+| Audio & Network | Music / Dialogue / Footsteps Volume | 0 to 200%, by 10% | 100% |
 
 In the launcher only: skip intro videos, and start the game right away. With the second, long-press the app icon and tap
 Launcher Settings to get back to the launcher.

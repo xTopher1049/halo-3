@@ -13,7 +13,7 @@ extern void *malloc(u64); extern void free(void*); extern int __android_log_writ
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, COUNT };
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
@@ -29,8 +29,12 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "distance", "Distant Gun Effect", "How much distance changes the sound of other people's guns: duller and with a rolling echo. Starts at 15 m; higher builds faster. Off is the original game. Your own guns stay the same.", 0, 10, 1, 5 },
     { CONTROLS, "sights", "AIM DOWN SIGHTS", "No dual wielding while this is on. Hold the left trigger to aim, all the way for a second zoom. Grenades move to the left bumper; change them with left on the d-pad. Everyone you play with needs this version.", 0, 1, 1, 1 },
     { CONTROLS, "recoil", "RECOIL", "Your aim climbs with each shot, and you pull it back down. Not for guns with a scope.", 0, 1, 1, 1 },
+    { AUDIO, "music", "Music Volume", "Music in the menus, levels and cutscenes. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
+    { AUDIO, "voices", "Dialogue Volume", "Everyone who speaks, in missions, cutscenes and battle. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
+    { AUDIO, "footsteps", "Footsteps Volume", "Everyone's footsteps, yours too, and the rattle of gear while sprinting. 100% is standard, 0% is off. Applies now.", 0, 200, 10, 100 },
 };
 static int g_value[COUNT];
+static int g_levels[3] = { 100, 100, 100 }; /* music, voices, footsteps, as they are to be at the start */
 static char *g_base;
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
@@ -531,6 +535,16 @@ static float spiker_db(u32 tag)
     const int times = g_value[GUNS] / 100;
     return sound[2] != 4 && sound[2] != 15 ? more[0] : more[times < 1 ? 0 : times > 4 ? 3 : times - 1];
 }
+/* The volume settings for whole kinds of sounds, by the class the game puts each sound in. */
+static float level_db(u32 tag)
+{
+    const char *t = tag_get(tag);
+    const int kind = t ? (u8)t[2] : -1;
+    const int row = kind == 18 ? FEET : kind == 32 || kind == 38 ? MUSIC : /* music, cinematic_music */
+        kind == 19 || (kind >= 45 && kind <= 48) ? VOICES : -1; /* unit_dialog, cortana_mission, cortana_gravemind_channel, mission_dialog, cinematic_dialog */
+    if (row < 0 || g_value[row] == 100) return 0.0f;
+    return g_value[row] <= 0 ? -120.0f : 6.0206f * log_2((float)g_value[row] * 0.01f);
+}
 enum { NOT_GUN, MINE, NEAR, FAR, CLATTER, STEP };
 static struct source { volatile int kind; volatile u32 play; volatile float meters, level; } g_sources[256];
 /* Notes what a playing sound is, under the number of the mixer's voice that plays it. */
@@ -560,7 +574,7 @@ __attribute__((visibility("hidden"))) float boosted(const char *sound, float dec
         int rattles = 0;
         const float db = step_db(sound, tag, &rattles);
         note(sound, rattles ? STEP : NOT_GUN, 0.0f, 1.0f);
-        return decibels + spiker + db;
+        return decibels + spiker + db + level_db(tag);
     }
     if (other == CRACK || !g_value[DISTANT]) { note(sound, gun && other != CRACK ? MINE : NOT_GUN, 0.0f, 1.0f); return gun && other != CRACK ? decibels + spiker + k_db[v / 100 - 1] : decibels + spiker; }
     if (own_sound(sound)) { note(sound, MINE, 0.0f, 1.0f); return gun ? decibels + spiker + k_db[v / 100 - 1] : decibels; }
@@ -2221,11 +2235,16 @@ __attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tu
 {
     return g_base && g_exit_menus[2] && now() - g_menu_top < 0.5;
 }
+/* Before `apply`, which takes them over. */
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps)
+{
+    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps;
+}
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2] };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");
