@@ -35,7 +35,7 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 }, /* by 25% */
     { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
-    { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Pauses while you aim with gyro. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
+    { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
 };
 static int g_value[COUNT];
 static int g_levels[7] = { 100, 100, 100, 4, 4, 4, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble and the device's vibration, as they are to be at the start */
@@ -1604,7 +1604,7 @@ static volatile u32 g_motors;   /* strong << 16 | weak, as last asked for, */
 static volatile double g_asked_motors; /* and when: the game does so with every frame */
 static volatile int g_first;    /* the first player's controller, */
 static volatile u32 g_shakes;   /* and what the game last asked of its motors, for the device's own */
-static volatile double g_asked_shakes, g_steered; /* when; and when the first player was last seen aiming with gyro */
+static volatile double g_asked_shakes; /* when */
 static void put_time(volatile double *at) { __atomic_store_n((volatile long *)at, ((union { double d; long l; }) { now() }).l, __ATOMIC_RELEASE); }
 static double ago(const volatile double *at) { return now() - ((union { long l; double d; }) { __atomic_load_n((const volatile long *)at, __ATOMIC_ACQUIRE) }).d; }
 static struct seat *seats(void) { return (struct seat *)(g_base + 0x45ed7d8); }
@@ -1668,12 +1668,11 @@ static int usb_motors(void)
     }
     return out;
 }
-/* The same for the device's one motor, which goes by the stronger of the two. It would shake the sensor that gyro aiming goes by, so
- * it rests meanwhile. -1: the setting is off. */
+/* The same for the device's one motor, which goes by the stronger of the two. -1: the setting is off. */
 static int device_motor(void)
 {
     if (!g_value[DEVICE]) return -1;
-    if (!(ago(&g_asked_shakes) < 0.25) || ago(&g_steered) < 0.1) return 0;
+    if (!(ago(&g_asked_shakes) < 0.25)) return 0;
     const u32 both = g_shakes, strong = both >> 16, weak = both & 0xffff;
     return (int)((strong > weak ? strong : weak) * (u32)g_value[DEVICE] / 4 >> 8);
 }
@@ -1688,7 +1687,6 @@ static int usb_back(int fd, int interface_)
  * the view, and `sights` takes what has gathered at every look at the controls, but only uses it while aiming. So there is no
  * rest position: it goes on from however the device is held as the aim comes up. */
 #define GYRO_STILL 0.035f /* radians a second, 2 degrees: slower than this it fades out, which leaves out the trembling of hands */
-static volatile int g_gyroscope; /* the device has one */
 static volatile int g_turned[2]; /* to the left and up, in millionths of a radian */
 static void tilt(int gravity, int rotation, long time, float x, float y, float z)
 {
@@ -1702,7 +1700,6 @@ static void tilt(int gravity, int rotation, long time, float x, float y, float z
         if (size > 5.0f && size < 15.0f) { up[0] = right / size; up[1] = top / size; up[2] = z / size; }
         return;
     }
-    g_gyroscope = 1;
     const float dt = (float)(time - last) * 1e-9f;
     last = time;
     if (!(dt > 0.0f && dt < 0.05f) || !(right * right + top * top + z * z < 1e4f)) return;
@@ -1726,7 +1723,6 @@ static void aim_by_gyro(char *user, int aiming, const char *tag, int level, doub
     const int left = __atomic_exchange_n(&g_turned[0], 0, __ATOMIC_RELAXED), up = __atomic_exchange_n(&g_turned[1], 0, __ATOMIC_RELAXED);
     const int fresh = time - before < 0.1 && time >= before; /* else it gathered while the game was paused */
     before = time;
-    if (aiming && g_gyroscope && (g_value[GYRO_X] | g_value[GYRO_Y])) put_time(&g_steered);
     if (!aiming || !fresh || !(g_value[GYRO_X] | g_value[GYRO_Y]) || !tag) return;
     float scale = 0.25e-6f;
     if (level >= 0) { /* as the game works out how close a scope brings things; the closer, the slower */
