@@ -1,6 +1,6 @@
 # Halo3 - Topher's Mod
 
-An **Android** mod of [summers-aaron's Halo 3 port](https://github.com/summers-aaron/halo-3), made to be played with a **controller**. It adds aiming down sights, gyro aiming, controller rumble, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
+An **Android** mod of [summers-aaron's Halo 3 port](https://github.com/summers-aaron/halo-3), made to be played with a **controller**. It adds aiming down sights, gyro aiming, controller rumble, device vibration, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
 
 It is built on the official Android v0.13.5 app, and installs next to it. The mod is for Android only. No game files are included: you need your own Halo 3 disc, as with the original.
 
@@ -21,8 +21,24 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Truer shots:** 30% less spread and 30% more range with guns that have no scope.
 - **Scoped guns** use LT too. On the Sniper Rifle and Beam Rifle, a light pull gives 5x and a full pull 10x. On triggers that are only on or off, click the right stick to switch.
 - **Moved buttons:** right stick click is the helmet's 2x zoom, and grenades are on LB. Dual wielding is off while this setting is on.
-- **Gyro aiming:** while you hold LT, turn or tilt the device to fine-tune your aim. The stick still works. Horizontal and vertical each have their own setting, from Off to 300%, and it slows down with stronger scopes.
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
+
+### Gyro aiming
+Hold LT to bring up the sights, get close with the stick, then tilt the device that last little bit onto a helmet.
+
+- **Only while aiming:** moving the device does nothing until you hold LT, and the stick always works.
+- **Steady:** it slows down as scopes zoom in and ignores small hand shake.
+- **Your own feel:** Gyro Horizontal and Gyro Vertical are separate, up to 300%.
+
+It is on by default. To turn it off, set both to Off under Game Controls.
+
+### Rumble and vibration
+Halo sends out rumble as you play, but on Android it went nowhere. The mod passes it on.
+
+- **Controller rumble:** goes straight to your controller over USB, with no root and no extra apps, up to 200%. It works with USB controllers in Xbox mode, and was tested with the GameSir G8+ MFi. On that one, hold the 3-line and 3-dot buttons until the light turns green, then allow USB access.
+- **Device vibration:** your phone or tablet vibrates too, together with controller rumble or by itself. It pauses while you aim with gyro, so it doesn't shake your shot. It is off by default, and needs a device with a vibration motor.
+
+Both are under Game Controls, and need Halo's own Controller Rumble to be on.
 
 ### Movement and controls
 
@@ -32,12 +48,6 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
-
-### Rumble and vibration
-- **Controller rumble:** for USB controllers in Xbox mode. Strength goes from Off to 200%. It has been tested with the GameSir G8+ MFi: hold its 3-line and 3-dot buttons until the light turns green, then allow USB access when the game asks.
-- **Device vibration:** your phone or tablet vibrates along with the game, with or without a controller that rumbles. It needs a device with a vibration motor, and pauses while you aim with gyro. It is off at first.
-
-Both need Halo's own Controller Rumble setting to be on. All three are under Game Controls.
 
 ### Flashlight
 
