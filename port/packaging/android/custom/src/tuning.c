@@ -973,12 +973,12 @@ static volatile int g_hand[4] = { -1, -1, -1, -1 }; /* the gun in their hands */
 static struct held { double seen; float aim[3], rest[3], last[3], steady, helmet, spot, power, close, beam; int falling, gun, started; } g_held[4];
 static double now(void) { long t[2] = { 0, 0 }; clock_gettime(1, t); return (double)t[0] + (double)t[1] * 1e-9; } /* CLOCK_MONOTONIC */
 
-/* 3700 K, slightly to the rosy side of a glowing wire's color, as an eye used to 5000 K sees it; of brightness 1 */
+/* The gun's light: 3700 K, slightly to the rosy side of a glowing wire's color, as an eye used to 5000 K sees it; of brightness 1 */
 static const float k_warm[3] = { 1.3208f, 0.9365f, 0.6908f };
 /* A cone of light: how bright, how far (3.05 m units), the size of its source, the cosine of its half angle, how sharply it
  * gathers in the middle. */
 struct cone { float bright, reach, size, edge, gather; };
-static const struct cone k_flood = { 4.5f, 12.0f, 6.0f, 0.642788f, 1.0f }; /* 100 degrees */
+static const struct cone k_flood = { 4.5f, 12.0f, 6.0f, 0.819152f, 1.0f }; /* 70 degrees */
 static const struct cone k_core = { 220.0f, 34.0f, 28.0f, 0.995227f, 1.2f }; /* 11.2 degrees */
 /* The source is small here, so this one brightens with the square of closeness right up to the gun. */
 static const struct cone k_spill = { 24.0f, 26.0f, 3.2f, 0.970296f, 2.0f }; /* 28 degrees */
@@ -986,13 +986,13 @@ static const struct cone k_spill = { 24.0f, 26.0f, 3.2f, 0.970296f, 2.0f }; /* 2
 static const struct cone k_close = { 32.0f, 4.0f, 1.6f, 0.995227f, 1.2f }; /* with k_spill, 34 at 1 m, 25 at 3 m and 17 at 5 m, where k_core has 8 */
 #define LIST_COUNT 0x1044
 #define LIST_FIRST 0x1098
-static int add_cone(char *list, const float *at, const float *ahead, const struct cone *k, float scale)
+static int add_cone(char *list, const float *at, const float *ahead, const struct cone *k, float scale, const float *tint)
 {
     int *count = (int *)(list + LIST_COUNT);
     if (*count < 0 || *count > 15) return 0;
     float *e = (float *)(list + LIST_FIRST + 80 * (u64)(*count)++);
     const float far = k->reach * k->reach;
-    for (int i = 0; i < 3; i++) { e[i] = at[i]; e[4 + i] = -ahead[i]; e[8 + i] = k_warm[i] * k->bright * scale / k->size; }
+    for (int i = 0; i < 3; i++) { e[i] = at[i]; e[4 + i] = -ahead[i]; e[8 + i] = tint[i] * k->bright * scale / k->size; }
     e[3] = k->size; e[7] = 0.0f; e[11] = k->gather;
     e[12] = k->size * (k->size + far) / far; e[13] = 1.0f / (1.0f - k->edge); e[14] = -k->size / far; e[15] = -e[13] * k->edge;
     e[16] = far;
@@ -1133,10 +1133,11 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
     float ahead[3], up[3], left[3];
     for (int i = 0; i < 3; i++) { ahead[i] = ((const float *)(light + 0xa4))[i]; up[i] = ((const float *)(light + 0xb0))[i]; }
     if (!unit(ahead)) return 0;
-    if (kind == OTHERS) { /* as the game has it, but for the color */
-        const float bright = 0.2126f * color[0] + 0.7152f * color[1] + 0.0722f * color[2];
-        const struct cone k = { bright, f[2], f[28], f[2] == 7.0f ? 0.8660254f : 0.9063078f, 1.0f };
-        return add_cone(list, at, ahead, &k, scale);
+    const float bright = 0.2126f * color[0] + 0.7152f * color[1] + 0.0722f * color[2];
+    if (kind == OTHERS) { /* a helmet's stays the game's own; a marine's gun light only gets the color */
+        if (f[2] == 7.0f) return 0;
+        const struct cone k = { bright, f[2], f[28], 0.9063078f, 1.0f };
+        return add_cone(list, at, ahead, &k, scale, k_warm);
     }
     const float lean = dot(up, ahead);
     for (int i = 0; i < 3; i++) up[i] -= ahead[i] * lean;
@@ -1169,7 +1170,11 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
         if (unit(side)) for (int i = 0; i < 3; i++) aim[i] = ahead[i] * LAG_COS + side[i] * LAG_SIN;
     }
     for (int i = 0; i < 3; i++) h->aim[i] = aim[i];
-    if (h->helmet > 0.004f) add_cone(list, at, aim, &k_flood, scale * h->helmet);
+    if (h->helmet > 0.004f) { /* in the color the game gives its own */
+        float tint[3];
+        for (int i = 0; i < 3; i++) tint[i] = bright > 1e-4f && bright < 1e4f ? color[i] / bright : 1.0f;
+        add_cone(list, at, aim, &k_flood, scale * h->helmet, tint);
+    }
     if (h->spot > 0.004f) {
         float place[3], way[3], where[3], out[3];
         point_spot(h, g_hand[player], reticle_drop(player), dt, place, way);
@@ -1177,9 +1182,9 @@ __attribute__((visibility("hidden"))) int simple_light(const char *light, const 
             where[i] = at[i] + ahead[i] * place[0] + left[i] * place[1] + up[i] * place[2];
             out[i] = ahead[i] * way[0] + left[i] * way[1] + up[i] * way[2];
         }
-        add_cone(list, where, out, &k_core, scale * h->spot * h->beam);
-        add_cone(list, where, out, &k_spill, scale * h->spot * h->close);
-        add_cone(list, where, out, &k_close, scale * h->spot * h->close);
+        add_cone(list, where, out, &k_core, scale * h->spot * h->beam, k_warm);
+        add_cone(list, where, out, &k_spill, scale * h->spot * h->close, k_warm);
+        add_cone(list, where, out, &k_close, scale * h->spot * h->close, k_warm);
     }
     return 1;
 }
@@ -1961,28 +1966,16 @@ static float magnum_now(const char *weapon, int time) /* what a shot now would h
     for (int i = 0; i < 32; i++) if (g_magnums[i].weapon == weapon) return magnum_level(g_magnums[i].level, time - g_magnums[i].last);
     return 0.0f;
 }
-/* Its firing animation is 16 frames, made for the old pace. It is played faster, as fast as it has to be for the pace of the last two
- * shots. limit_fire keeps the speed for the gun in each hand, finish_pose gives it to the animation that plays. */
-#define MAGNUM_FRAMES 16.0f
-#define MAGNUM_SLOWEST 1.5f
-static float g_fire_speed[4][2]; /* 0: not a Magnum */
-static float fire_speed(int gap)
+/* Its firing animation is 16 frames, made for the old pace; three times as fast it is over just before the next shot can come.
+ * limit_fire notes which hands have one, finish_pose sets the speed of the animation that plays. */
+#define MAGNUM_SPEED 3.0f
+static u8 g_magnum_in[4][2];
+static void find_magnums(int player, const char *headers, const char *u)
 {
-    if (gap <= 0) return MAGNUM_SLOWEST;
-    const float fits = MAGNUM_FRAMES / (float)(gap < NOW_GAP ? NOW_GAP : gap);
-    return fits > MAGNUM_SLOWEST ? fits : MAGNUM_SLOWEST;
-}
-static void pace_fire(int player, const char *headers, const char *u)
-{
-    static struct { int weapon, last, gap; } was[4][2];
     for (int hand = 0; hand < 2; hand++) {
         const int slot = u ? *(const signed char *)(u + 0x25a + hand) : -1, weapon = slot >= 0 && slot < 4 ? *(const int *)(u + 0x260 + slot * 4) : -1;
         const char *w = weapon == -1 ? 0 : object_memory(headers, weapon);
-        if (!w || barrel_type(tag_get(*(const unsigned short *)w)) != MAGNUM) { g_fire_speed[player][hand] = 0.0f; was[player][hand].weapon = -1; continue; }
-        const int fired = *(const int *)(w + 0x268);
-        if (was[player][hand].weapon != weapon) { was[player][hand].weapon = weapon; was[player][hand].last = fired; was[player][hand].gap = 0; }
-        else if (was[player][hand].last != fired) { was[player][hand].gap = fired - was[player][hand].last; was[player][hand].last = fired; }
-        g_fire_speed[player][hand] = fire_speed(was[player][hand].gap);
+        g_magnum_in[player][hand] = w && barrel_type(tag_get(*(const unsigned short *)w)) == MAGNUM;
     }
 }
 /* Shortens the recovery in the loaded map. */
@@ -2005,7 +1998,7 @@ static void fast_magnum(void)
     }
     if (at && *at == 0.4f && !store_number(at, MAGNUM_SECONDS)) at = 0;
 }
-static float fire_speed_of(int player, int hand) { return g_fire_speed[player][hand]; }
+static float fire_speed_of(int player, int hand) { return g_magnum_in[player][hand] ? MAGNUM_SPEED : 0.0f; }
 static int held_by(const char *weapon) /* 1 a player, 0 somebody else, -1 nobody */
 {
     const int unit = *(const int *)(weapon + 0x16c);
@@ -2063,7 +2056,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     const int kill = weapon == -1 ? -1 : barrel_type(tag_get(held_tag));
     g_kind[player] = kill;
     g_bob[player].pistol = kill >= 5 && kill <= 8; /* magnum, plasma pistol, needler, mauler */
-    pace_fire((int)player, headers, u);
+    find_magnums((int)player, headers, u);
     if (kill == MAGNUM) g_open[player] += MAGNUM_RETICLE * magnum_now(object_memory(headers, weapon), time);
     sights(user, player, unit, u, seat, weapon, weapon == -1 ? 0 : tag_get(held_tag), kill);
     sprint(user, player, unit, u, seat);
