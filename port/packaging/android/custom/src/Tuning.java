@@ -125,7 +125,7 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4), value(p, "meter", 0, 0, 1));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4), value(p, "meter", 0, 0, 2));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
             if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); Shake.start(a); Meter.start(a); }
@@ -383,7 +383,7 @@ public final class Tuning {
         tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
         aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
-        meter = spinner(a, form, "FPS meter (top left corner)", new String[] {"Off", "On"}, value(p, "meter", 0, 0, 1));
+        meter = spinner(a, form, "FPS meter (top left corner)", new String[] {"Off", "FPS", "FPS + Graph"}, value(p, "meter", 0, 0, 2));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
         String[] speeds = new String[13];

@@ -36,7 +36,7 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
     { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
-    { GRAPHICS, "meter", "FPS Meter", "Shows how many frames a second the game is running at, in the top left corner. Applies now.", 0, 1, 1, 0 },
+    { GRAPHICS, "meter", "FPS Meter", "Shows the frame rate in the top left corner. The graph shows how long each frame took over the last 3 seconds: spikes are stutters. Applies now.", 0, 2, 1, 0 },
 };
 static int g_value[COUNT];
 static int g_levels[8] = { 100, 100, 100, 4, 4, 4, 0, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble, the device's vibration and the FPS meter, as they are to be at the start */
@@ -1493,6 +1493,7 @@ static const struct { int kill; float up, back; } k_kicks[] = { /* degrees, mete
     { 13, 1.4f, 0.025f }, { 16, 0.15f, 0.006f }, { 17, 0.15f, 0.006f }, { 22, 1.2f, 0.022f } };
 static volatile int g_kind[4] = { -1, -1, -1, -1 }; /* the gun in each local player's hand */
 static struct { float back; double when; } g_kick[4];
+static float fire_speed_of(int player, int hand);
 static float settled(int player) /* how much of the last kick is left */
 {
     const float t = 1.0f - (float)(now() - g_kick[player].when) / KICK_TIME;
@@ -1518,10 +1519,24 @@ static void kick(const char *hands, const char *slot, struct joint *pose)
     const float left = settled((int)player);
     for (int arm = LEFT_ARM; arm <= RIGHT_ARM && left > 0.0f; arm++) pose[arm].t[0] -= g_kick[player].back * left / 3.048f;
 }
+static void hurry(const char *hands, const char *slot)
+{
+    enum { FIRE = 6, CHANNEL = 0x34 };
+    const char *const *all = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + FIRST_PERSON);
+    const long player = *all ? (hands - *all) / 0x2430 : -1;
+    if (player < 0 || player > 3) return;
+    const float speed = fire_speed_of((int)player, slot != hands + 0x30);
+    if (!(speed > 0.0f)) return;
+    for (int i = 0; i < 2; i++) { /* the one that plays, and the one it is fading from */
+        char *const channel = (char *)slot + 0x2c + CHANNEL * i;
+        if (channel[0x11] && *(const int *)channel != -1 && *(const int *)(channel + 4) == FIRE && *(const short *)(channel + 10) >= 0) *(float *)(channel + 0x14) = speed;
+    }
+}
 __attribute__((visibility("hidden"))) void finish_pose(const char *hands, const char *slot, struct joint *pose)
 {
     aim_gun(hands, slot, pose);
     kick(hands, slot, pose);
+    hurry(hands, slot);
 }
 /* The reticle's size for each local player (hook_bob, cap.s): the scale of the place its pieces are laid out from. */
 #define SIGHTS_RETICLE 0.7f
@@ -1946,6 +1961,30 @@ static float magnum_now(const char *weapon, int time) /* what a shot now would h
     for (int i = 0; i < 32; i++) if (g_magnums[i].weapon == weapon) return magnum_level(g_magnums[i].level, time - g_magnums[i].last);
     return 0.0f;
 }
+/* Its firing animation is 16 frames, made for the old pace. It is played faster, as fast as it has to be for the pace of the last two
+ * shots. limit_fire keeps the speed for the gun in each hand, finish_pose gives it to the animation that plays. */
+#define MAGNUM_FRAMES 16.0f
+#define MAGNUM_SLOWEST 1.5f
+static float g_fire_speed[4][2]; /* 0: not a Magnum */
+static float fire_speed(int gap)
+{
+    if (gap <= 0) return MAGNUM_SLOWEST;
+    const float fits = MAGNUM_FRAMES / (float)(gap < NOW_GAP ? NOW_GAP : gap);
+    return fits > MAGNUM_SLOWEST ? fits : MAGNUM_SLOWEST;
+}
+static void pace_fire(int player, const char *headers, const char *u)
+{
+    static struct { int weapon, last, gap; } was[4][2];
+    for (int hand = 0; hand < 2; hand++) {
+        const int slot = u ? *(const signed char *)(u + 0x25a + hand) : -1, weapon = slot >= 0 && slot < 4 ? *(const int *)(u + 0x260 + slot * 4) : -1;
+        const char *w = weapon == -1 ? 0 : object_memory(headers, weapon);
+        if (!w || barrel_type(tag_get(*(const unsigned short *)w)) != MAGNUM) { g_fire_speed[player][hand] = 0.0f; was[player][hand].weapon = -1; continue; }
+        const int fired = *(const int *)(w + 0x268);
+        if (was[player][hand].weapon != weapon) { was[player][hand].weapon = weapon; was[player][hand].last = fired; was[player][hand].gap = 0; }
+        else if (was[player][hand].last != fired) { was[player][hand].gap = fired - was[player][hand].last; was[player][hand].last = fired; }
+        g_fire_speed[player][hand] = fire_speed(was[player][hand].gap);
+    }
+}
 /* Shortens the recovery in the loaded map. */
 static void fast_magnum(void)
 {
@@ -1966,6 +2005,7 @@ static void fast_magnum(void)
     }
     if (at && *at == 0.4f && !store_number(at, MAGNUM_SECONDS)) at = 0;
 }
+static float fire_speed_of(int player, int hand) { return g_fire_speed[player][hand]; }
 static int held_by(const char *weapon) /* 1 a player, 0 somebody else, -1 nobody */
 {
     const int unit = *(const int *)(weapon + 0x16c);
@@ -2023,6 +2063,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     const int kill = weapon == -1 ? -1 : barrel_type(tag_get(held_tag));
     g_kind[player] = kill;
     g_bob[player].pistol = kill >= 5 && kill <= 8; /* magnum, plasma pistol, needler, mauler */
+    pace_fire((int)player, headers, u);
     if (kill == MAGNUM) g_open[player] += MAGNUM_RETICLE * magnum_now(object_memory(headers, weapon), time);
     sights(user, player, unit, u, seat, weapon, weapon == -1 ? 0 : tag_get(held_tag), kill);
     sprint(user, player, unit, u, seat);
@@ -2081,7 +2122,7 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
     put(row->text, sizeof row->text, k_rows[r].label);
     put(row->hint, sizeof row->hint, k_rows[r].about);
     if (r == FLASH) put(row->detail, sizeof row->detail, g_value[r] == 0 ? "Original" : "Realistic");
-    else if (r == METER) put(row->detail, sizeof row->detail, g_value[r] ? "On" : "Off");
+    else if (r == METER) put(row->detail, sizeof row->detail, g_value[r] == 2 ? "FPS + Graph" : g_value[r] ? "FPS" : "Off");
     else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Scales with FOV");
     else {
         if (r == DISTANT && !g_value[r]) { put(row->detail, sizeof row->detail, "Off"); return 1; }
@@ -2532,6 +2573,46 @@ __attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Us
     return g_base && usb_says(buttons, triggers, left, right);
 }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_UsbPad_motors(void **env, void *cls) { return g_base ? usb_motors() : 0; }
+/* Every frame the port shows goes through one pointer (0x127c680). The time between two is noted here, in microseconds. */
+enum { TIMES = 1024 };
+static volatile int g_times[TIMES];
+static volatile u32 g_timed;
+static void (*g_show)(void *);
+static void show(void *front)
+{
+    static double before;
+    g_show(front);
+    if (g_value[METER] != 2) { before = 0.0; g_timed = 0; return; }
+    const double time = now(), took = (time - before) * 1e6;
+    if (before > 0.0 && took >= 0.0) {
+        const u32 n = g_timed;
+        g_times[n % TIMES] = took < 1e6 ? (int)took : 1000000;
+        __atomic_store_n(&g_timed, n + 1, __ATOMIC_RELEASE);
+    }
+    before = time;
+}
+static int extend_show(void)
+{
+    void *volatile *const slot = (void *volatile *)(g_base + 0x127c680);
+    if (*slot == (void *)show) return 1;
+    const u64 page = (u64)slot & ~0x3fffull;
+    if ((char *)*slot != g_base + 0x10c7ce8 || mprotect((void *)page, 0x4000, 3)) return 0;
+    g_show = (void (*)(void *))*slot;
+    *slot = (void *)show;
+    mprotect((void *)page, 0x4000, 1);
+    return 1;
+}
+/* The last three seconds of them, or as many as fit, the newest first; how many, or -1 while the graph is off. */
+__attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Meter_times(void ***env, void *cls, void *out)
+{
+    static int copy[TIMES];
+    if (!g_base || g_value[METER] != 2) return -1;
+    const u32 end = __atomic_load_n(&g_timed, __ATOMIC_ACQUIRE);
+    int n = 0, sum = 0;
+    while (n < TIMES - 64 && (u32)n < end && sum < 3000000) { copy[n] = g_times[(end - 1 - (u32)n) % TIMES]; sum += copy[n++]; }
+    if (n > 0) ((void (*)(void *, void *, int, int, const int *))(*env)[211])(env, out, 0, n, copy); /* SetIntArrayRegion */
+    return n;
+}
 /* The port counts the frames it has shown, for its vertical blank. */
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Meter_frames(void **env, void *cls) { return g_base && g_value[METER] ? *(const volatile int *)(g_base + 0x2ee32f0) & 0x7fffffff : -1; }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Shake_wanted(void **env, void *cls) { return g_base ? device_motor() : -1; }
@@ -2569,6 +2650,7 @@ int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void
     __atomic_store_n(&g_pad->hooks, (void *const *)g_hooks, __ATOMIC_RELEASE);
     extend_input();
     if (!extend_hud()) __android_log_write(5, "Halo3Tuning", "No soft edges while aiming");
+    if (!extend_show()) __android_log_write(5, "Halo3Tuning", "No graph of frame times");
     if (!extend_exit()) __android_log_write(5, "Halo3Tuning", "No question before leaving");
     if (!extend_menus()) __android_log_write(5, "Halo3Tuning", "Menu rows not added");
     if (!extend_settings()) __android_log_write(5, "Halo3Tuning", "No last row in Settings");
