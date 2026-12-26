@@ -1,6 +1,6 @@
 # Halo3 - Topher's Mod
 
-A mod of the [Halo 3 PC Port](https://github.com/summers-aaron/halo-3) for **Android and controllers**. It adds aiming down sights, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
+A mod of the [Halo 3 PC Port](https://github.com/summers-aaron/halo-3) for **Android**, made to be played with a **controller**. It adds aiming down sights, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
 
 It is built on the official Android v0.13.5 app, and installs next to it. The Linux and Windows versions are not modded. No game files are included: you need your own Halo 3 disc, as with the original.
 
