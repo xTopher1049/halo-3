@@ -1,6 +1,6 @@
 # Halo3 - Topher's Mod
 
-An **Android** mod of [summers-aaron's Halo 3 port](https://github.com/summers-aaron/halo-3), made to be played with a **controller**. It adds aiming down sights, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
+An **Android** mod of [summers-aaron's Halo 3 port](https://github.com/summers-aaron/halo-3), made to be played with a **controller**. It adds aiming down sights, gyro aiming, controller rumble, sprint, recoil, louder and more realistic gunfire, a better flashlight, and more control over how the game feels. Nearly all of it can be changed or turned off in the in-game settings.
 
 It is built on the official Android v0.13.5 app, and installs next to it. The mod is for Android only. No game files are included: you need your own Halo 3 disc, as with the original.
 
@@ -21,6 +21,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Truer shots:** 30% less spread and 30% more range with guns that have no scope.
 - **Scoped guns** use LT too. On the Sniper Rifle and Beam Rifle, a light pull gives 5x and a full pull 10x. On triggers that are only on or off, click the right stick to switch.
 - **Moved buttons:** right stick click is the helmet's 2x zoom, and grenades are on LB. Dual wielding is off while this setting is on.
+- **Gyro aiming:** while you hold LT, turn or tilt the device to fine-tune your aim. The stick still works. Horizontal and vertical each have their own setting, from Off to 300%, and it slows down with stronger scopes.
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
 
 ### Movement and controls
@@ -31,6 +32,12 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
+
+### Rumble and vibration
+- **Controller rumble:** for USB controllers in Xbox mode. Strength goes from Off to 200%. It has been tested with the GameSir G8+ MFi: hold its 3-line and 3-dot buttons until the light turns green, then allow USB access when the game asks.
+- **Device vibration:** your phone or tablet vibrates along with the game, with or without a controller that rumbles. It needs a device with a vibration motor, and pauses while you aim with gyro. It is off at first.
+
+Both need Halo's own Controller Rumble setting to be on. All three are under Game Controls.
 
 ### Flashlight
 
@@ -62,9 +69,9 @@ Other people's guns change with distance, the way real ones do:
 - **Walls:** guns behind cover sound more muffled.
 - **Range:** gunfire can be heard from about 335 m, up from 213 m.
 
-The effect starts at 15 m. You can turn it up to 10x, or off.
+The effect starts at 15 m. The setting is called Enhanced Weapon Effects. You can turn it up to 10x, or off.
 
-**Louder guns** goes from 1x to 10x, for everyone's guns and for your own reloading and handling. Your guns stay 40% louder than other people's. The Spiker gets an extra 30%, since it was quieter than the rest.
+**Louder Weapons** goes from 1x to 10x, for everyone's guns and for your own reloading and handling. Your guns stay 40% louder than other people's. The Spiker gets an extra 30%, since it was quieter than the rest.
 
 **Music, dialogue and footsteps** each have their own volume, 0 to 200%.
 
