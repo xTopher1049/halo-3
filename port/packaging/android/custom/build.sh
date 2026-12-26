@@ -21,10 +21,10 @@ llvm-objcopy-18 -O binary -j .text more.elf more.bin 2>/dev/null || llvm-objcopy
 llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
-clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fvisibility=hidden -DPORT_MS_ABI= -c "$here/src/xma_decoder.c" -o xma.o
 stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
 stub libc.so open read pread write close rename mprotect malloc free memset memcpy clock_gettime
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wall -fvisibility=hidden -c "$here/src/tuning.c" -o tuning.o
+clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fvisibility=hidden -DPORT_MS_ABI= -c "$here/src/xma_decoder.c" -o xma.o
 clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
 ld.lld -shared -soname libhalo3tuning.so --no-undefined -z max-page-size=16384 --hash-style=both -s -o libhalo3tuning.so tuning.o xma.o cap.o libdl.so liblog.so libc.so
 # java
@@ -51,6 +51,10 @@ s=s[:m]+'    invoke-static {v15, v6}, '+T+'addIntro(Landroid/app/Activity;Landro
 def put(a,b):
     global s
     one(s,a); s=s.replace(a,b)
+put('const-string v5, "HALO 3"','const-string v5, "Halo 3 - Topher\'s Mod"')
+# our page, under the Updates box's last button (v0)
+i=one(s,'"Check for updates"'); a='    invoke-virtual {v0, v2}, Landroid/widget/Button;->setEnabled(Z)V\n'; i=s.index(a,i)+len(a)
+s=s[:i]+'\n    invoke-static {p0, v0}, '+T+'link(Landroid/app/Activity;Landroid/widget/Button;)V\n'+s[i:]
 put('"Auto-launch when ready"','"Start the game right away (skip this launcher)"')
 put('"Long-press the app icon for Setup & Updates."','"To get back here, long-press the app icon and tap Launcher Settings."')
 L='Lio/github/summers_aaron/halo3/Halo3LauncherActivity;->'; B='\n    invoke-static {p0}, '+T+'boot(Landroid/app/Activity;)V\n'

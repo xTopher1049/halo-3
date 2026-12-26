@@ -2,14 +2,21 @@ package io.github.summers_aaron.halo3;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.system.Os;
+import android.text.SpannableString;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -26,7 +33,7 @@ public final class Tuning {
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
     static native boolean back();
-    static native void offer(String version);
+    static native boolean menu();
     static native void prepare();
 
     // The launcher's own choices. The game rewrites tuning.properties with just the settings it knows.
@@ -116,8 +123,11 @@ public final class Tuning {
         t.start();
     }
 
-    /** The launcher's update check, for those who skip the launcher: the main menu's banner tells of a newer release. */
-    private static void news(Activity a) {
+    private static final String LAUNCHER = "io.github.summers_aaron.halo3.Halo3LauncherActivity", SETUP = "io.github.summers_aaron.halo3.SETUP";
+    private static final String UPDATE = "update"; // on the launcher's intent: install what there is
+    /** The launcher's update check, for those who skip the launcher: asks in the main menu whether to install a newer release.
+     *  "Later" holds until the game is started again, "Skip this version" until there is a newer one still. */
+    private static void news(final Activity a) {
         final Context app = a.getApplicationContext();
         Thread t = new Thread("Halo3News") {
             @Override public void run() {
@@ -125,12 +135,122 @@ public final class Tuning {
                     Updates u = new Updates(app);
                     boolean pre = u.includePrereleases();
                     Release r = new Release(Release.text(Release.url(u.endpoint())), pre);
-                    if (r.apk != null && Release.newer(r.tag, u.version, pre)) offer(r.tag);
+                    final String tag = r.tag;
+                    if (r.apk == null || !Release.newer(tag, u.version, pre)) return;
+                    if (tag.equals(app.getSharedPreferences("update", Context.MODE_PRIVATE).getString("skip", ""))) return;
+                    final String page = page(u.endpoint(), tag);
+                    for (int there = 0; there < 5; there = menu() ? there + 1 : 0) sleep(250); // the main menu, settled
+                    a.runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            try { if (!a.isFinishing() && !a.isDestroyed()) ask(a, tag, page); }
+                            catch (RuntimeException e) { Log.w("Halo3Tuning", "Could not ask about the update", e); }
+                        }
+                    });
                 } catch (Throwable e) { Log.i("Halo3Tuning", "No news of updates: " + e); } // offline, or nothing released yet
             }
         };
         t.setDaemon(true);
         t.start();
+    }
+    /** The release's own page, with what changed, from the address the launcher asks for releases; null if that is not GitHub's. */
+    static String page(String feed, String tag) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https://api\\.github\\.com/repos/([\\w.-]+/[\\w.-]+)/releases\\b.*").matcher(feed);
+        return m.matches() && tag.matches("[\\w.-]+") ? "https://github.com/" + m.group(1) + "/releases/tag/" + tag : null;
+    }
+    private static void ask(final Activity a, final String tag, final String page) {
+        String about = "Halo3 - Topher's Mod " + tag + " is out. Updating closes the game and keeps your saves and settings.", more = "See what changed on GitHub";
+        SpannableString text = new SpannableString(page == null ? about : about + "\n\n" + more);
+        if (page != null) text.setSpan(new URLSpan(page), text.length() - more.length(), text.length(), 0);
+        final AlertDialog d = new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert).setTitle("Update available")
+                .setMessage(text)
+                .setPositiveButton("Update now", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        // The same way in as the app icon's Launcher Settings, which closes the game first.
+                        a.startActivity(new Intent(SETUP).setClassName(a.getPackageName(), LAUNCHER).putExtra(UPDATE, tag)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    }
+                })
+                .setNegativeButton("Later", null)
+                .setNeutralButton("Skip this version", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        a.getSharedPreferences("update", Context.MODE_PRIVATE).edit().putString("skip", tag).apply();
+                    }
+                }).create();
+        d.setCanceledOnTouchOutside(false);
+        // A and B, for controllers that Android does not translate. Only a press that began here counts.
+        d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            private int down;
+            @Override public boolean onKey(DialogInterface dialog, int key, KeyEvent e) {
+                if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_BUTTON_B) return false;
+                if (e.getAction() == KeyEvent.ACTION_DOWN) { if (e.getRepeatCount() == 0) down = key; return true; }
+                if (e.getAction() != KeyEvent.ACTION_UP || down != key || e.isCanceled()) return true;
+                down = 0;
+                View on = d.getCurrentFocus();
+                if (key == KeyEvent.KEYCODE_BUTTON_B) d.cancel();
+                else if (on instanceof Button) on.performClick();
+                else if (on instanceof TextView && page != null) new URLSpan(page).onClick(on);
+                return true;
+            }
+        });
+        d.show();
+        TextView words = (TextView)d.findViewById(android.R.id.message);
+        if (page != null && words != null) words.setMovementMethod(LinkMovementMethod.getInstance()); // makes the link work
+        // Focusable by touch, a button would take the first tap only to be chosen.
+        View.OnTouchListener tap = new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) v.requestFocus();
+                return false;
+            }
+        };
+        for (int which : new int[] {DialogInterface.BUTTON_NEUTRAL, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE}) {
+            View button = d.getButton(which);
+            button.setFocusableInTouchMode(true);
+            button.setOnTouchListener(tap);
+            button.requestFocus(); // the last one, "Update now", keeps it
+        }
+    }
+    private static final String HOME = "https://github.com/xTopher1049/Halo3-TophersMod";
+    /** In the launcher's Updates box, below `last`: a button like the others that opens the mod's page. */
+    public static void link(final Activity a, Button last) {
+        try {
+            java.lang.reflect.Method action = a.getClass().getDeclaredMethod("action", LinearLayout.class, String.class, boolean.class, Runnable.class);
+            action.setAccessible(true);
+            action.invoke(a, (LinearLayout)last.getParent(), "View on GitHub", false, new Runnable() {
+                @Override public void run() {
+                    try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(HOME))); }
+                    catch (RuntimeException e) { Toast.makeText(a, HOME, Toast.LENGTH_LONG).show(); } // no browser
+                }
+            });
+        } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "No link", e); }
+    }
+    private static Object field(Object of, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = of.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(of);
+    }
+    /** In the launcher, after "Update now": presses its Install button as soon as it is there. */
+    private static void update(final Activity a) {
+        Intent i = a.getIntent();
+        if (i == null || !i.hasExtra(UPDATE)) return;
+        i.removeExtra(UPDATE);
+        final long since = SystemClock.uptimeMillis();
+        final Handler main = new Handler(Looper.getMainLooper());
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                try {
+                    Object model = field(a, "model");
+                    if (model != null && (Boolean)field(a, "resumed") && (Boolean)field(model, "prepared") && !(Boolean)field(model, "busy")
+                            && !(Boolean)field(model, "installing") && field(model, "available") != null) {
+                        java.lang.reflect.Method install = a.getClass().getDeclaredMethod("install");
+                        install.setAccessible(true);
+                        install.invoke(a);
+                        return;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "Update by hand", e); return; }
+                if (SystemClock.uptimeMillis() - since < 60000) main.postDelayed(this, 250);
+            }
+        }, 250);
     }
 
     /** Exit Game in the main menu: let it fade, then close the game and the launcher under it, and take both off the recents. */
@@ -228,6 +348,7 @@ public final class Tuning {
      *  itself if the game has not covered it after a moment: shaders to prepare, files missing, an error. */
     public static void boot(Activity a) {
         try {
+            update(a);
             final View content = a.findViewById(android.R.id.content);
             Intent i = a.getIntent();
             boolean setup = i != null && "io.github.summers_aaron.halo3.SETUP".equals(i.getAction());

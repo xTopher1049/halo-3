@@ -484,10 +484,10 @@ static u32 chance(void) /* on the mixer's thread */
     x ^= x << 13; x ^= x >> 17; x ^= x << 5;
     return x;
 }
-/* A sprinter's footsteps are 20% louder, for everybody who hears them. The player's own name the character that makes them; any
+/* A sprinter's footsteps are 56% louder (20%, and 30% on top), and the rattle in them with them, for everybody who hears them. The player's own name the character that makes them; any
  * other step is only a place in the world, so there it is one within 2.7 m of where a sprinting player was just now (kept by
  * sprint_scale). That is settled when the step is first heard, and holds until it has died away. */
-#define STEPS 1.5836f /* dB */
+#define STEPS 3.8625f /* dB */
 static struct { volatile float at[3]; volatile double when; } g_runner[16];
 static struct { const char *volatile hands; volatile float more, low; volatile int pistol; } g_bob[4];
 static double now(void);
@@ -1230,7 +1230,7 @@ static void light_button(u32 player, int tick, u32 *flags, int unit_index, const
  * Pressing a stick in makes it dip or slip for a moment, so what counts is how it stood shortly before, and a short dip does
  * not end a sprint. */
 #define SPRINT_SPEED 1.35f
-#define SPRINT_VIEW 0.07f /* how much wider the view gets */
+#define SPRINT_VIEW 0.10f /* how much wider the view gets */
 #define SPRINT_BOB 2.0f     /* how far the gun moves with each step, and how fast the steps come, next to running */
 #define SPRINT_PACE 1.17f
 #define SLIP 0.4          /* seconds */
@@ -2216,15 +2216,10 @@ __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_
     static u8 once;
     if (g_base && !__atomic_test_and_set(&once, __ATOMIC_ACQ_REL)) rattle_load();
 }
-/* A newer release of the mod, for the game's own banner in the menus. The game's check (0x1162cf4) looks at the original project
- * and is switched off by Tuning.start, but still shows what is waiting here, once: 0x1356f14 is set last. */
-__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_offer(void **env, void *cls, void *tag)
+/* Whether the main menu is on top, with nothing over it: the moment to ask about a newer release. */
+__attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Tuning_menu(void **env, void *cls)
 {
-    if (!g_base) return;
-    int *const waiting = (int *)(g_base + 0x1356f14);
-    if (__atomic_load_n(waiting, __ATOMIC_ACQUIRE)) return;
-    copy_string(env, tag, g_base + 0x1356f18, 48);
-    if (g_base[0x1356f18]) __atomic_store_n(waiting, 1, __ATOMIC_RELEASE);
+    return g_base && g_exit_menus[2] && now() - g_menu_top < 0.5;
 }
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,

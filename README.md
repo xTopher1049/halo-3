@@ -8,7 +8,7 @@ This is an unofficial fan project. All credit for the port itself goes to the [o
 
 ## Download
 
-Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-TophersMod/releases/latest) and install it on your Android device. That is all you need besides your own Halo 3 disc; the setup screen imports it. Later versions show up in the launcher and in the main menu.
+Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-TophersMod/releases/latest) and install it on your Android device. That is all you need besides your own Halo 3 disc; the setup screen imports it. When there is a newer version, the main menu asks whether to install it; the launcher can too.
 
 ## What the mod adds
 
@@ -22,7 +22,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
 
 ### Movement and controls
-- **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view moves with each step, footsteps get louder, and your gear rattles: loose ammo, a holstered pistol or a bit of metal, at random.
+- **Sprint:** click the left stick while running for 35% more speed. The gun drops, the view widens and moves with each step, footsteps get louder, and your gear rattles: loose ammo, a holstered pistol or a bit of metal, at random.
 - **Stick dead zones:** left and right, 0 to 50% in steps of 1%.
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
