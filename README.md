@@ -32,13 +32,26 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 - **Aim style:** Halo 3, or one that turns, sticks and bends bullets the way Halo CE does.
 - **Assault Rifle single shots:** a short pause after the first bullet makes it easier to fire just one.
 
-### Graphics
+### Flashlight
 
 ![The rifle's spotlight coming on in the dark](port/packaging/android/custom/images/flashlight.gif)
 
+The original flashlight is one plain light. The realistic one is two, on the same button:
+
+- **Helmet light:** tap for a soft, wide light that covers what is right around you.
+- **Spotlight:** hold for a narrow, bright beam mounted on the Assault Rifle or Shotgun. It points where the barrel points, so it swings away when you reload.
+
+You can use either one or both. They also behave more like real lights:
+
+- **Color:** a warm 3700 K, like an older flashlight bulb, rather than plain white.
+- **Distance:** the beam is strongest up close and fades the farther it reaches.
+- **Daylight:** the spotlight barely shows in bright places and stands out in the dark.
+
+It is off at first. Turn it on under Graphics by setting Flashlight to Realistic.
+
+### Graphics
 - **Field of view:** 60 to 120.
 - **Weapon size:** the same at any field of view, or scaled with it.
-- **Realistic flashlight:** tap for a warm 3700 K helmet light, hold for a spotlight on the Assault Rifle or Shotgun. The spotlight dims in bright places.
 
 ### Sound
 Other people's guns change with distance, the way real ones do:
