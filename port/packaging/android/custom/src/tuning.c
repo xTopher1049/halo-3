@@ -13,14 +13,17 @@ extern int ioctl(int,int,...); extern void *malloc(u64); extern void free(void*)
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, METER, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, METER, GYRO_WHEN, FLIP_GYRO, VIBRATE, RETICLE, GROWTH, COUNT };
+enum { BY_DEVICE = 1, BY_CONTROLLER = 2 }; /* vibration; 0 off, 3 both */
+enum { WHILE_AIMING = 1, ALWAYS }; /* gyro aiming; 0 off */
+enum { FLIP_UP = 1, FLIP_SIDE = 2 }; /* inverted gyro: 0 off, 1 vertical, 2 horizontal, 3 both */
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, DISPLAY = 0, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
     { CONTROLS, "left", "LEFT STICK DEAD ZONE", "How far the left stick moves before the game responds. Raise it if you drift. Press left or right to change it.", 0, 50, 1, 5 },
     { CONTROLS, "right", "RIGHT STICK DEAD ZONE", "How far the right stick moves before the game responds. Raise it if your aim drifts. Press left or right to change it.", 0, 50, 1, 5 },
-    { GRAPHICS, "fov", "Field of View", "Wider shows more to the sides. 70 is standard. First person and vehicles only. Applies now.", 60, 120, 1, 70 },
-    { GRAPHICS, "weapon", "Weapon Size", "Standard keeps your weapon the same size at any field of view. Applies now.", 0, 1, 1, 1 },
+    { GRAPHICS, "fov", "Field of View", "Wider shows more to the sides. 70 is standard. First person and vehicles only. Applies now.", 60, 120, 1, 85 },
+    { GRAPHICS, "weapon", "Weapon Size", "Standard keeps your weapon the same size at any field of view. Applies now.", 0, 1, 1, 0 },
     { AUDIO, "guns", "Louder Weapons", "Makes all guns louder, yours and everyone else's, and your reloading and handling. Yours stay 40% louder than theirs. 1x is standard. High settings sound grittier.", 100, 1000, 100, 500 },
     { CONTROLS, "tap", "IMPROVE AR SINGLE SHOT DELAY", "Makes it easier to fire one bullet at a time with the assault rifle. Off is standard.", 0, 1, 1, 1 },
     { CONTROLS, "aim", "AIM STYLE", "Halo CE turns, sticks to enemies and bends bullets toward them the way Halo CE does. When you play together, everyone must use the same style.", 0, 1, 1, 0 },
@@ -32,15 +35,24 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { AUDIO, "music", "Music Volume", "Music in the menus, levels and cutscenes. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "voices", "Dialogue Volume", "Everyone who speaks, in missions, cutscenes and battle. 100% is standard, 0% is off. Not in the videos, such as the opening movie. Applies now.", 0, 200, 10, 100 },
     { AUDIO, "footsteps", "Footsteps Volume", "Everyone's footsteps, yours too, and the rattle of gear while sprinting. 100% is standard, 0% is off. Applies now.", 0, 200, 10, 100 },
-    { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 }, /* by 25% */
-    { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. To turn gyro aiming off, set both gyro rows to Off.", 0, 12, 1, 4 },
-    { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
-    { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
+    { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device.", 0, 12, 1, 4 }, /* by 25% */
+    { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device.", 0, 12, 1, 4 },
+    { CONTROLS, "rumble", "CONTROLLER STRENGTH", "For USB controllers in Xbox mode. Not Found: none is connected. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access.", 1, 8, 1, 4 }, /* by 25% */
+    { CONTROLS, "device", "DEVICE STRENGTH", "How hard your phone, tablet or handheld vibrates. Not Found: it has no vibration motor.", 1, 4, 1, 4 }, /* by 25% */
     { DISPLAY, "meter", "FPS Meter", "Shows the frame rate in the top left corner. The graph shows how long each frame took over the last 3 seconds: spikes are stutters. Applies now.", 0, 2, 1, 0 },
+    { CONTROLS, "gyroaim", "GYRO AIMING", "Aim by moving the device. Aiming: only while you hold the left trigger, with Aim Down Sights on. Always: all the time, in vehicles too.", 0, 2, 1, WHILE_AIMING },
+    { CONTROLS, "flipgyro", "INVERT GYRO", "Flips gyro aiming: up and down (Vertical), left and right (Horizontal), or both.", 0, 3, 1, 0 },
+    { CONTROLS, "vibration", "VIBRATION", "What vibrates along with the game: this device, your controller, or both. You feel a short buzz when you change it.", 0, 3, 1, BY_DEVICE | BY_CONTROLLER },
+    { DISPLAY, "reticle", "Reticle Size", "How big the aiming reticle in the middle of the screen is, for every gun and vehicle. 100% is standard. Scopes stay as they are. Applies now.", 50, 200, 10, 100 },
+    { DISPLAY, "growth", "Reticle Growth", "The reticle grows as your gun gets less accurate, by as much as its shots stray, and shrinks back as it recovers. Only what you see changes. Applies now.", 0, 1, 1, 1 },
 };
 static int g_value[COUNT];
-static int g_levels[8] = { 100, 100, 100, 4, 4, 4, 0, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble, the device's vibration and the FPS meter, as they are to be at the start */
+static int g_levels[8] = { 100, 100, 100, 4, 4, 4, 4, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble, the device's vibration and the FPS meter, as they are to be at the start */
+static int g_aiming[2] = { WHILE_AIMING }; /* when gyro aiming works, and how it is flipped, at the start */
+static int g_vibrate = BY_DEVICE | BY_CONTROLLER; /* what vibrates, at the start */
+static int g_reticle_size = 100, g_growth = 1; /* percent, and whether it grows, at the start */
 static char *g_base;
+static void *g_hooks[20]; /* what stands in for the game's own code */
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
 
@@ -61,7 +73,7 @@ static void publish(void)
 static volatile int g_trying; /* rows whose value is not saved until it has worked, by bit */
 static void save(void)
 {
-    char text[384], tmp[520];
+    char text[640], tmp[520];
     text[0] = tmp[0] = 0;
     for (int i = 0; i < COUNT; i++) {
         put(text, sizeof text, k_rows[i].key); put(text, sizeof text, "=");
@@ -77,6 +89,7 @@ static void save(void)
 }
 
 /* ---- gun sounds: tag indices by name, read from the current map file ---- */
+static u8 g_reticles[0x10000 / 8]; /* the pictures of reticles, not of scopes */
 static u8 g_guns[0x10000 / 8], g_shot[0x10000 / 8], g_rifle[0x10000 / 8], g_spiker[0x10000 / 8]; /* gun sounds; those that are shots whatever their class; assault rifle weapons; the Spiker's sounds */
 static u8 g_other[0x10000]; /* sounds that go with guns: */
 enum { FOLEY = 1, CRACK };
@@ -169,6 +182,7 @@ static void scan_map(void)
     g_gun_count = 0;
     memset(g_other, 0, sizeof g_other);
     memset(g_guns, 0, sizeof g_guns);
+    memset(g_reticles, 0, sizeof g_reticles);
     memset(g_shot, 0, sizeof g_shot);
     memset(g_rifle, 0, sizeof g_rifle);
     memset(g_spiker, 0, sizeof g_spiker);
@@ -187,6 +201,7 @@ static void scan_map(void)
                     if (at >= size) continue;
                     const char *e = names + at; while (e < names + size && *e) e++;
                     if (is_gun_name(names + at, e)) { g_guns[i >> 3] |= (u8)(1 << (i & 7)); found++; }
+                    if (starts(names + at, e, "ui\\chud\\bitmaps\\hud_") && has(names + at, e, "reticles")) g_reticles[i >> 3] |= (u8)(1 << (i & 7));
                     if (has(names + at, e, "_person_fire")) g_shot[i >> 3] |= (u8)(1 << (i & 7));
                     g_other[i] = (u8)other_name(names + at, e);
                     if (starts(names + at, e, "sound\\weapons\\spike_rifle\\")) g_spiker[i >> 3] |= (u8)(1 << (i & 7));
@@ -1543,10 +1558,17 @@ __attribute__((visibility("hidden"))) void finish_pose(const char *hands, const 
     kick(hands, slot, pose);
     hurry(hands, slot);
 }
-/* The reticle's size for each local player (hook_bob, cap.s): the scale of the place its pieces are laid out from. */
-#define SIGHTS_RETICLE 0.7f
-__attribute__((visibility("hidden"))) float g_reticle[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-static float g_open[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; /* wider while a Magnum is fired fast */
+/* The reticle's size for each local player, with all that goes into it (hook_reticle, cap.s). */
+#define SIGHTS_RETICLE 0.8f
+static float g_reticle[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+/* Of the things that hang on the reticle's place, only the reticle itself: pictures are asked for from 0x9f2198, texts (0x9f3468) and groups from elsewhere. */
+__attribute__((visibility("hidden"))) float reticle_size(const char *draw, u32 player, const char *from)
+{
+    if (from != g_base + 0x9f219c) return 1.0f;
+    const u32 picture = *(const u32 *)(*(const char *const *)(draw + 0x20) + 0x4c) & 0xffff;
+    return g_scan_state != 2 || g_reticles[picture >> 3] >> (picture & 7) & 1 ? g_reticle[player] : 1.0f;
+}
+static float g_open[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; /* wider as shots stray */
 typedef void (*overlay_fn)(void *, void *, void *, int, void *, void *, int, float);
 __attribute__((visibility("hidden"))) void bob(void *channel, const char *hands, overlay_fn lay, int nodes, void *pose, void *none, int zero, float strength)
 {
@@ -1629,6 +1651,11 @@ static volatile u32 g_shakes;   /* and what the game last asked of its motors, f
 static volatile double g_asked_shakes; /* when */
 static void put_time(volatile double *at) { __atomic_store_n((volatile long *)at, ((union { double d; long l; }) { now() }).l, __ATOMIC_RELEASE); }
 static double ago(const volatile double *at) { return now() - ((union { long l; double d; }) { __atomic_load_n((const volatile long *)at, __ATOMIC_ACQUIRE) }).d; }
+static volatile int g_motor;    /* whether this device has one */
+static volatile int g_buzz;     /* a short buzz to show a setting just made, by which motors, */
+static volatile double g_buzzed; /* and since when */
+static void buzz(int by) { g_buzz = by; put_time(&g_buzzed); }
+static int buzzing(int by) { return g_buzz & by && ago(&g_buzzed) < 0.35; }
 static struct seat *seats(void) { return (struct seat *)(g_base + 0x45ed7d8); }
 static void seats_lock(int on) { ((int (*)(void *))(g_base + (on ? 0x1234d50 : 0x1234da0)))(g_base + 0x45ed7ac); }
 static void vacate(struct seat *s) { memset(s, 0, sizeof *s); }
@@ -1681,8 +1708,9 @@ static int rumbled(u64 player, u32 strong, u32 weak)
 /* What the motors are to do now, strong | weak << 8, 0 to 255. Nothing once the game has not asked for a quarter of a second. */
 static int usb_motors(void)
 {
-    const u32 motors = g_motors;
-    if (g_usb < 0 || !(ago(&g_asked_motors) < 0.25)) return 0;
+    const int show = buzzing(BY_CONTROLLER);
+    const u32 motors = show ? 0x80008000u : g_motors;
+    if (g_usb < 0 || !(g_value[VIBRATE] & BY_CONTROLLER) || !(show || ago(&g_asked_motors) < 0.25)) return 0;
     int out = 0;
     for (int i = 0; i < 2; i++) {
         const u32 want = (i ? motors & 0xffff : motors >> 16) * (u32)g_value[RUMBLE] / 4 >> 8; /* 4 is 100% */
@@ -1693,7 +1721,8 @@ static int usb_motors(void)
 /* The same for the device's one motor, which goes by the stronger of the two. -1: the setting is off. */
 static int device_motor(void)
 {
-    if (!g_value[DEVICE]) return -1;
+    if (!(g_value[VIBRATE] & BY_DEVICE)) return -1;
+    if (buzzing(BY_DEVICE)) return 255 * g_value[DEVICE] / 4;
     if (!(ago(&g_asked_shakes) < 0.25)) return 0;
     const u32 both = g_shakes, strong = both >> 16, weak = both & 0xffff;
     return (int)((strong > weak ? strong : weak) * (u32)g_value[DEVICE] / 4 >> 8);
@@ -1706,7 +1735,7 @@ static int usb_back(int fd, int interface_)
 }
 /* ---- aiming by moving the device ----
  * Android tells how fast the device turns, some 200 times a second, on a thread of its own; `Tuning_tilt` adds that up as turns of
- * the view, and `sights` takes what has gathered at every look at the controls, but only uses it while aiming. So there is no
+ * the view, and `sights` takes what has gathered at every look at the controls, but only uses it while aiming, or always. So there is no
  * rest position: it goes on from however the device is held as the aim comes up. */
 #define GYRO_STILL 0.035f /* radians a second, 2 degrees: slower than this it fades out, which leaves out the trembling of hands */
 static volatile int g_turned[2]; /* to the left and up, in millionths of a radian */
@@ -1738,24 +1767,49 @@ static void tilt(int gravity, int rotation, long time, float x, float y, float z
     const float turn[2] = { left * part * dt * 1e6f + rest[0], right * part * dt * 1e6f + rest[1] };
     for (int i = 0; i < 2; i++) { const int whole = (int)turn[i]; rest[i] = turn[i] - (float)whole; __atomic_fetch_add(&g_turned[i], whole, __ATOMIC_RELAXED); }
 }
-/* `level` of a scope, or -1 for a gun's own sights. */
-static void aim_by_gyro(char *user, int aiming, const char *tag, int level, double time)
+/* Whether the player can look around now: not while the game keeps the controls to itself, nor while a scene or a film has the camera. */
+static int looks(const char *user, u32 player, const char *u)
+{
+    const char *const *view = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x128c9b0);
+    return u && !(user[-(long)(0x10 + 0xec * player) + 0xc] & 1) && *view && (u32)*(const int *)(*view + 0x644 + 12 * player) < 2; /* own eyes, or from behind */
+}
+/* In a seat with a pace of its own, such as a turret's, the device turns no faster than the stick can: degrees a second, or 0. */
+static void seat_pace(const char *u, int seat, float *most)
+{
+    const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
+    const char *headers = *globals ? *(const char *const *)(*globals + 0x48) : 0;
+    const int parent = u ? *(const int *)(u + 0x10) : -1;
+    most[0] = most[1] = 0.0f;
+    if (seat < 0 || parent == -1 || !headers || !*(const u32 *)(headers + (u64)(parent & 0xffff) * 16 + 12)) return;
+    const char *vehicle = tag_get(*(const unsigned short *)object_memory(headers, parent));
+    if (!vehicle || seat >= *(const int *)(vehicle + 0x2a0) || !*(const u32 *)(vehicle + 0x2a4)) return;
+    const float *pace = (const float *)(tag_memory(*(const u32 *)(vehicle + 0x2a4)) + 0xe4 * seat + 0x48); /* sideways at rest and at speed, then up */
+    for (int i = 0; i < 2; i++) most[i] = pace[2 * i] > pace[2 * i + 1] ? pace[2 * i] : pace[2 * i + 1];
+}
+/* `level` of a scope, or -1 for a gun's own sights. `most`: how fast it may turn, sideways and up, or 0. */
+static void aim_by_gyro(char *user, int aiming, const char *tag, int level, double time, const float *most)
 {
     static double before;
     const int left = __atomic_exchange_n(&g_turned[0], 0, __ATOMIC_RELAXED), up = __atomic_exchange_n(&g_turned[1], 0, __ATOMIC_RELAXED);
     const int fresh = time - before < 0.1 && time >= before; /* else it gathered while the game was paused */
+    const float past = (float)(time - before);
     before = time;
-    if (!aiming || !fresh || !(g_value[GYRO_X] | g_value[GYRO_Y]) || !tag) return;
+    if (!aiming || !fresh || !(g_value[GYRO_X] | g_value[GYRO_Y])) return;
     float scale = 0.25e-6f;
-    if (level >= 0) { /* as the game works out how close a scope brings things; the closer, the slower */
+    if (level >= 0 && tag) { /* as the game works out how close a scope brings things; the closer, the slower */
         const int count = *(const short *)(tag + 0x33e);
         const float least = *(const float *)(tag + 0x340) > 0.0f ? *(const float *)(tag + 0x340) : 1.0f, most = *(const float *)(tag + 0x344) > 0.0f ? *(const float *)(tag + 0x344) : 1.0f;
         const float closer = count > 1 ? least * exp_2(log_2(most / least) * (float)level / (float)(count - 1)) : least;
         if (closer > SIGHTS_LONG) scale *= SIGHTS_LONG / closer;
     }
     float *const look = (float *)(user + 0xc); /* sideways, 0 to 2 pi and more to the left; up and down */
-    float yaw = look[0] + (float)left * (float)g_value[GYRO_X] * scale;
-    const float full = 6.283185482f, pitch = look[1] + (float)up * (float)g_value[GYRO_Y] * scale;
+    float turn[2] = { (float)left * (float)g_value[GYRO_X] * scale, (float)up * (float)g_value[GYRO_Y] * scale };
+    for (int i = 0; i < 2; i++) {
+        if (g_value[FLIP_GYRO] & (i ? FLIP_UP : FLIP_SIDE)) turn[i] = -turn[i];
+        if (most[i] > 0.0f) turn[i] = clamp(turn[i], -most[i] * DEG * past, most[i] * DEG * past);
+    }
+    float yaw = look[0] + turn[0];
+    const float full = 6.283185482f, pitch = look[1] + turn[1];
     if (!(yaw > -full && yaw < 2.0f * full) || !(pitch > -10.0f && pitch < 10.0f)) return;
     look[0] = yaw < 0.0f ? yaw + full : yaw > full ? yaw - full : yaw;
     look[1] = clamp(pitch, -1.492256522f, 1.492256522f); /* a gun's own narrower limits come in at the next look, as with the stick */
@@ -1769,6 +1823,7 @@ static void sights(char *user, u32 player, int unit, const char *u, int seat, in
     short *const zoom = (short *)(user + 0x2a);
     const double time = now();
     int on = 0, gyro = 0;
+    float most[2] = { 0.0f, 0.0f };
     g_sight[player].on = 0;
     if (pad > 3) return;
     if (!player) g_first = pad;
@@ -1824,16 +1879,20 @@ static void sights(char *user, u32 player, int unit, const char *u, int seat, in
             g_sight[player].hands = hands && *hands ? *hands + 0x2430 * (u64)player : 0;
         }
         g_sight[player].on = on;
-        if (!player) { aim_by_gyro(user, on, tag, scopes > 0 ? *zoom : -1, time); gyro = 1; }
+        gyro = on && tag && g_value[GYRO_WHEN];
         on = close;
     } else state[player].mine = -1;
-    if (!player && !gyro) aim_by_gyro(user, 0, 0, -1, time);
+    if (!player) {
+        if (!gyro && g_value[GYRO_WHEN] == ALWAYS) gyro = looks(user, player, u);
+        if (gyro) seat_pace(u, seat, most);
+        aim_by_gyro(user, gyro, tag, *zoom, time, most);
+    }
     float dt = (float)(time - state[player].seen), ease = g_sight[player].ease;
     state[player].seen = time;
     dt = dt > 0.0f && dt < 0.1f ? dt : 0.0f;
     ease = on ? (ease + 6.0f * dt < 1.0f ? ease + 6.0f * dt : 1.0f) : (ease - 8.0f * dt > 0.0f ? ease - 8.0f * dt : 0.0f);
     g_sight[player].ease = ease;
-    g_reticle[player] = (1.0f - (1.0f - SIGHTS_RETICLE) * ease * ease * (3.0f - 2.0f * ease)) * g_open[player];
+    g_reticle[player] = (1.0f - (1.0f - SIGHTS_RETICLE) * ease * ease * (3.0f - 2.0f * ease)) * g_open[player] * (*zoom < 0 ? (float)g_value[RETICLE] / 100.0f : 1.0f); /* through a scope it belongs to the scope */
     /* the stick turns slower by as much as things look closer; the player's own speed is kept aside meanwhile */
     const float slower = 1.0f + (g_sight[player].zoom - 1.0f) * ease * ease * (3.0f - 2.0f * ease);
     for (int i = 0; i < 2; i++) {
@@ -1941,7 +2000,6 @@ enum { MAGNUM = 5, WAS_RECOVERY = 12, NOW_RECOVERY = 4, WAS_GAP = WAS_RECOVERY +
 #define MAGNUM_SECONDS (4.001f / 30.0f) /* the game rounds down */
 #define MAGNUM_STEP 0.2f
 #define MAGNUM_MOST (3.0f * DEG)
-#define MAGNUM_RETICLE 0.8f /* how much wider the reticle is then */
 static struct { const char *weapon; int last; float level; } g_magnums[32]; /* `level`: what the last shot had, of 1 */
 static float magnum_level(float level, int since) /* of a shot this many ticks after one with `level` */
 {
@@ -2041,6 +2099,44 @@ __attribute__((visibility("hidden"))) void born(int bullet, const char *weapon)
     *(u32 *)(b + 0x160) |= 1u << 30;
     *(float *)(b + 0x1c0) *= SIGHTS_RANGE;
 }
+/* ---- a reticle that shows how far shots stray ----
+ * Halo's automatic guns lose accuracy while they fire, each at its own pace, but do not show it. How far along a barrel is (0 to 1)
+ * is with the gun; the angles are in the map. This is what the game does for each shot (0xae8658), and `spread` after it. */
+#define GROWTH_PER_DEGREE 0.32f /* for every gun alike */
+static float strayed(const char *headers, const char *u, int seat, int slot, int time) /* degrees more than this gun at its best */
+{
+    int weapon = -1, dual = 0;
+    const int parent = *(const int *)(u + 0x10);
+    if (seat != -1 && parent != -1 && headers[(u64)(parent & 0xffff) * 16 + 3] == 1 && *(const u32 *)(headers + (u64)(parent & 0xffff) * 16 + 12)) { /* a vehicle with a gun */
+        const char *v = object_memory(headers, parent);
+        const int at = *(const signed char *)(v + 0x25a);
+        if (at >= 0 && at < 4) weapon = *(const int *)(v + 0x260 + at * 4);
+    }
+    if (weapon == -1) {
+        if (slot >= 0 && slot < 4) weapon = *(const int *)(u + 0x260 + slot * 4);
+        dual = *(const signed char *)(u + 0x25b) != -1;
+    }
+    if (weapon == -1 || !*(const u32 *)(headers + (u64)(weapon & 0xffff) * 16 + 12)) return 0.0f;
+    const char *w = object_memory(headers, weapon), *tag = tag_get(*(const unsigned short *)w);
+    const int barrels = tag ? *(const int *)(tag + 0x45c) : 0;
+    const u32 at = tag ? *(const u32 *)(tag + 0x460) : 0;
+    if (barrels < 1 || barrels > 8 || !at) return 0.0f;
+    const float *b = (const float *)tag_memory(at);
+    const float best = b[0x80 / 4], least = dual && b[0x68 / 4] != 0.0f ? b[0x68 / 4] : best, most = dual && b[0x6c / 4] != 0.0f ? b[0x6c / 4] : b[0x84 / 4];
+    float now_ = least + (most - least) * clamp(*(const float *)(w + 0x1d0), 0.0f, 1.0f);
+    if (barrel_type(tag) == MAGNUM && now_ < MAGNUM_MOST) now_ += magnum_now(w, time) * (MAGNUM_MOST - now_);
+    const int who = *(const int *)(u + 0x17c);
+    if (seat == -1 && who != -1 && g_sprints[who & 15] == 2) now_ *= SIGHTS_SPREAD; /* as in_sights has it */
+    return now_ > best ? (now_ - best) / DEG : 0.0f;
+}
+static void grow(u32 player, float degrees)
+{
+    static double seen[4];
+    const double time = now();
+    const float dt = (float)(time - seen[player]), want = g_value[GROWTH] ? 1.0f + GROWTH_PER_DEGREE * degrees : 1.0f;
+    seen[player] = time;
+    g_open[player] += (want - g_open[player]) * (dt > 0.0f && dt < 0.04f ? 25.0f * dt : 1.0f); /* the game counts in steps of 1/30 s */
+}
 /* ---- the assault rifle's pause after its first bullet ----
  * Only this device's own trigger is touched, before the game reads it, so co-op, system link and films stay in step. */
 __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 player)
@@ -2050,11 +2146,10 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     fast_magnum();
     aim_style();
     if (player > 3) return;
-    g_open[player] = 1.0f;
     u32 *flags = (u32 *)(user + 4);
     int *phase = &state[player].phase;
     const int unit = *(int *)user;
-    if (unit == -1) { for (int i = 0; i < 5; i++) g_own[player][i] = -1; *phase = UP; g_hand[player] = -1; g_kind[player] = -1; light_button(player, time, flags, -1, 0, 0, 0); sights(user, player, -1, 0, -1, -1, 0, -1); if (!player) see(0.0f); return; }
+    if (unit == -1) { grow(player, 0.0f); for (int i = 0; i < 5; i++) g_own[player][i] = -1; *phase = UP; g_hand[player] = -1; g_kind[player] = -1; light_button(player, time, flags, -1, 0, 0, 0); sights(user, player, -1, 0, -1, -1, 0, -1); if (!player) see(0.0f); return; }
     const char *const *globals = ((const char *const *(*)(void *))(g_base + 0x122f41c))(g_base + 0x12d5f90);
     const char *headers = *globals ? *(const char *const *)(*globals + 0x48) : 0;
     const char *u = headers && *(const u32 *)(headers + (u64)(unit & 0xffff) * 16 + 12) ? object_memory(headers, unit) : 0;
@@ -2069,7 +2164,7 @@ __attribute__((visibility("hidden"))) void limit_fire(char *user, int time, u32 
     g_kind[player] = kill;
     g_bob[player].pistol = kill >= 5 && kill <= 8; /* magnum, plasma pistol, needler, mauler */
     find_magnums((int)player, headers, u);
-    if (kill == MAGNUM) g_open[player] += MAGNUM_RETICLE * magnum_now(object_memory(headers, weapon), time);
+    grow(player, u ? strayed(headers, u, seat, slot, time) : 0.0f);
     sights(user, player, unit, u, seat, weapon, weapon == -1 ? 0 : tag_get(held_tag), kill);
     sprint(user, player, unit, u, seat);
     if (!(*flags & (1u << 18))) { *phase = UP; return; } /* trigger up */
@@ -2106,8 +2201,10 @@ static int own_row(int category, int index)
     return -1;
 }
 /* One step up or down. Lists wrap when `wrap`; returns whether the value changed. */
+static int missing(int row) { return row == DEVICE ? !g_motor : row == RUMBLE && g_usb < 0; } /* nothing there to set */
 static int step_row(int r, int step, int wrap)
 {
+    if (missing(r)) return 0;
     int v = g_value[r] + (step < 0 ? -k_rows[r].step : k_rows[r].step);
     if (v < k_rows[r].low) v = wrap ? k_rows[r].high : k_rows[r].low;
     if (v > k_rows[r].high) v = wrap ? k_rows[r].low : k_rows[r].high;
@@ -2115,6 +2212,8 @@ static int step_row(int r, int step, int wrap)
     g_value[r] = v;
     publish();
     save();
+    if (r == VIBRATE) buzz(v);
+    else if (r == DEVICE || r == RUMBLE) buzz(r == DEVICE ? BY_DEVICE : BY_CONTROLLER);
     return 1;
 }
 static int hook_read(int category, int index, int focused, int slot, int capturing, row_t *row)
@@ -2128,6 +2227,7 @@ static int hook_read(int category, int index, int focused, int slot, int capturi
     put(row->hint, sizeof row->hint, k_rows[r].about);
     if (r == FLASH) put(row->detail, sizeof row->detail, g_value[r] == 0 ? "Original" : "Realistic");
     else if (r == METER) put(row->detail, sizeof row->detail, g_value[r] == 2 ? "FPS + Graph" : g_value[r] ? "FPS" : "Off");
+    else if (r == GROWTH) put(row->detail, sizeof row->detail, g_value[r] ? "On" : "Off");
     else if (r == WEAPON) put(row->detail, sizeof row->detail, g_value[r] ? "Standard" : "Scales with FOV");
     else {
         if (r == DISTANT && !g_value[r]) { put(row->detail, sizeof row->detail, "Off"); return 1; }
@@ -2140,7 +2240,7 @@ static int hook_change(int category, int index, int step)
 {
     const int r = own_row(category, index);
     if (r < 0) return ((int (*)(int, int, int))ORIG(2))(category, index, step);
-    return step_row(r, step, r == WEAPON || r == FLASH || r == METER);
+    return step_row(r, step, r == WEAPON || r == FLASH || r == METER || r == GROWTH);
 }
 
 /* ---- soft edges while aiming ----
@@ -2224,8 +2324,13 @@ static int extend_hud(void)
 }
 
 /* ---- Halo's own Game Controls page: our rows after Controller Rumble ---- */
-enum { OURS = 11, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
-static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO_X, GYRO_Y, RECOIL, RUMBLE, DEVICE };
+enum { OURS = 14, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
+static const int k_ours[OURS] = { VIBRATE, DEVICE, RUMBLE, LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO_WHEN, GYRO_X, GYRO_Y, FLIP_GYRO, RECOIL };
+static int kind_of(int row) /* of value: a number, or one of these */
+{
+    return missing(row) ? 0x600 : row == VIBRATE ? 0x700 : row == FLIP_GYRO ? 0x500 : row == GYRO_WHEN ? 0x400 : row >= GYRO_X ? 0x300 : row == AIM ? 0x200 :
+        row == TAP || row == SPRINT || row == SIGHTS || row == RECOIL ? 0x100 : 0;
+}
 static int ours(int name) { return name >= ID_TITLE && name < ID_TITLE + OURS; }
 enum { TAB_LEFT = 2, TAB_RIGHT = 4 };
 enum { NAME = 0x29c, DESCRIPTION = 0x29e, DISPLAY_NAME = 0x10010, DISPLAY_GROUP = 0x10012, VALUE = 0x10a, ITEMS = 0x1010a };
@@ -2234,19 +2339,39 @@ typedef int (*element_fn)(void *);
 #define METHOD(object, offset, type) (*(type *)(*(char **)(object) + (offset)))
 static void *g_original[5];
 
-static int controls_count(void *data) { return ((element_fn)g_original[0])(data) + OURS; }
+/* Halo's own Controller Rumble row gives way to our Vibration, which the rest go by (patch.py leaves the game's switch out of it).
+ * The rest of gyro aiming, and how hard what vibrates does, are only there while they matter. The game asks for every row anew as it draws, so rows can come and go. */
+static int under(int row) /* the row that this one belongs to, or -1 */
+{
+    return row == GYRO_X || row == GYRO_Y || row == FLIP_GYRO ? GYRO_WHEN : row == DEVICE || row == RUMBLE ? VIBRATE : -1;
+}
+static int hidden(int row)
+{
+    const int over = under(row);
+    return over == GYRO_WHEN ? !g_value[GYRO_WHEN] : over == VIBRATE && !(g_value[VIBRATE] & (row == DEVICE ? BY_DEVICE : BY_CONTROLLER));
+}
+static int listed(int extra) /* which of ours this is, the first being 1; OURS: none */
+{
+    int i = 0;
+    for (; i < OURS; i++) if (!hidden(k_ours[i]) && --extra == 0) break;
+    return i;
+}
+static int shown(void) { int n = 0; for (int i = 0; i < OURS; i++) n += !hidden(k_ours[i]); return n; }
+static int controls_count(void *data) { return ((element_fn)g_original[0])(data) - 1 + shown(); }
 static int controls_string_id(void *data, int element, int column, int *out)
 {
-    const int extra = element - *(int *)((char *)data + 0x120); /* after the disc's own rows: rumble, ours, the rest */
-    if (extra >= 1 && extra <= OURS) {
+    const int extra = element - *(int *)((char *)data + 0x120) + 1; /* after the disc's own rows: ours, for the game's rumble, and the rest */
+    const int have = shown();
+    if (extra >= 1 && extra <= have) {
+        const int which = listed(extra);
         const int group = *(int *)((char *)data + 0x124);
-        if (column == NAME || column == DISPLAY_NAME) *out = ID_TITLE + extra - 1;
-        else if (column == DESCRIPTION) *out = ID_HINT + extra - 1;
+        if (column == NAME || column == DISPLAY_NAME) *out = ID_TITLE + which;
+        else if (column == DESCRIPTION) *out = ID_HINT + which;
         else if (column == DISPLAY_GROUP && group != -1) *out = group;
         else return 0;
         return 1;
     }
-    return ((string_id_fn)g_original[1])(data, extra > OURS ? element - OURS : element, column, out);
+    return ((string_id_fn)g_original[1])(data, extra > have ? element - have + 1 : element, column, out);
 }
 static int sidebar_string_id(void *data, int element, int column, int *out)
 {
@@ -2254,7 +2379,7 @@ static int sidebar_string_id(void *data, int element, int column, int *out)
         void *base = *(void **)((char *)data + 0x10);
         int name = -1;
         if ((METHOD(base, 0x68, string_id_fn)(base, element, NAME, &name) & 1) && ours(name)) {
-            *out = ID_VALUE + g_value[k_ours[name - ID_TITLE]] + (k_ours[name - ID_TITLE] >= GYRO_X ? 0x300 : k_ours[name - ID_TITLE] == TAP || k_ours[name - ID_TITLE] == SPRINT || k_ours[name - ID_TITLE] == SIGHTS || k_ours[name - ID_TITLE] == RECOIL ? 0x100 : k_ours[name - ID_TITLE] == AIM ? 0x200 : 0);
+            *out = ID_VALUE + (missing(k_ours[name - ID_TITLE]) ? 0 : g_value[k_ours[name - ID_TITLE]]) + kind_of(k_ours[name - ID_TITLE]);
             return 1;
         }
     }
@@ -2271,9 +2396,14 @@ static int controls_text(void *screen, int id, unsigned short *out)
     else if (id == ID_VALUE + 0x200 || id == ID_VALUE + 0x201) text = id & 1 ? "HALO CE" : "HALO 3";
     else if (id == ID_VALUE + 0x300) text = "OFF";
     else if (id > ID_VALUE + 0x300 && id <= ID_VALUE + 0x30c) { put_int(value, sizeof value, 25 * (id - ID_VALUE - 0x300)); put(value, sizeof value, "%"); text = value; }
+    else if (id >= ID_VALUE + 0x400 && id <= ID_VALUE + 0x402) { static const char *const when[4] = { "OFF", "AIMING", "ALWAYS" }; text = when[id & 3]; }
+    else if (id >= ID_VALUE + 0x500 && id <= ID_VALUE + 0x503) { static const char *const flips[4] = { "OFF", "VERTICAL", "HORIZONTAL", "BOTH" }; text = flips[id & 3]; }
+    else if (id == ID_VALUE + 0x600) text = "NOT FOUND";
+    else if (id >= ID_VALUE + 0x700 && id <= ID_VALUE + 0x703) { static const char *const by[4] = { "OFF", "DEVICE", "CONTROLLER", "BOTH" }; text = by[id & 3]; }
     if (!text) return ((int (*)(void *, int, unsigned short *))g_original[3])(screen, id, out);
     int i = 0;
-    for (; text[i] && i < 1023; i++) out[i] = (u8)text[i];
+    if (ours(id) && under(k_ours[id - ID_TITLE]) != -1) for (; i < 4; i++) out[i] = ' '; /* set in, below the row it belongs to */
+    for (; *text && i < 1023; i++) out[i] = (u8)*text++;
     out[i] = 0;
     return 1;
 }
@@ -2290,7 +2420,7 @@ static int controls_chosen(void *screen, const void *message, int list, void *it
 __attribute__((visibility("hidden"))) int tab_pressed(int name, int valid, int event)
 {
     if (!(valid & 1) || !ours(name)) return 0;
-    step_row(k_ours[name - ID_TITLE], event == TAB_RIGHT ? 1 : -1, k_ours[name - ID_TITLE] >= TAP && k_ours[name - ID_TITLE] < GYRO_X);
+    step_row(k_ours[name - ID_TITLE], event == TAB_RIGHT ? 1 : -1, kind_of(k_ours[name - ID_TITLE]) && kind_of(k_ours[name - ID_TITLE]) != 0x300);
     return 1;
 }
 /* ---- more rows on a page, and Exit Game in the main menu ----
@@ -2532,7 +2662,6 @@ static int extend_controls(void)
     mprotect(g_base + 0x1250000, 0x4000, 1);
     return 1;
 }
-static void *g_hooks[20];
 
 static void copy_string(void **env, void *s, char *out, u64 cap)
 {
@@ -2631,11 +2760,18 @@ __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_
 {
     g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble; g_levels[6] = device; g_levels[7] = meter;
 }
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_reticle(void **env, void *cls, int size, int growth) { g_reticle_size = size; g_growth = growth; }
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_vibration(void **env, void *cls, int by) { g_vibrate = by; }
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Shake_found(void **env, void *cls) { g_motor = 1; }
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_aiming(void **env, void *cls, int when, int gyro)
+{
+    g_aiming[0] = when; g_aiming[1] = gyro;
+}
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6], g_levels[7] };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6], g_levels[7], g_aiming[0], g_aiming[1], g_vibrate, g_reticle_size, g_growth };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """patch.py OFFICIAL.apk OUT stick.bin classes.dex classes2.dex libhalo3tuning.so more.bin more.txt (0.13.5 only; run by build.sh)"""
-import sys,struct,zipfile,zlib,hashlib
+import os,sys,struct,zipfile,zlib,hashlib
 src,dst=sys.argv[1:3]; stick,hooks,dex,dex2,helper,more=[open(x,'rb').read() for x in sys.argv[3:9]]; MORE={n:int(a,16) for a,n in (l.split() for l in open(sys.argv[9]))}
 OLD='io.github.summers_aaron.halo3'; NEW='io.github.xtopher1049.halo3'
 PAD=0x1362460
-MOD='7' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
+MOD='8' # the mod's own number, after the game's: raise it for each release, and name the release's tag the same (v0.13.5.1)
 REPO='xTopher1049/Halo3-TophersMod' # where the launcher looks for updates
 def patch_so(b):
     assert hashlib.sha256(b).hexdigest()=='217b305c150333c8f3b1768d1907a8388472a10cb37da8285bed86a767beb9a8','this patch only fits the 0.13.5 build'
@@ -46,6 +46,7 @@ def patch_so(b):
         assert w(va)==old,(hex(va),hex(w(va)))
         put(va,0x94000000|((MORE['more_'+name]-va)>>2&0x3ffffff))
     assert w(0x11a271c)==0x97ff2145; put(0x11a271c,0x94000000|((MORE['more_rumble']-0x11a271c)>>2&0x3ffffff)) # the motors of a controller
+    assert w(0x11a26f8)==0x97ff43ba; put(0x11a26f8,0x52800020) # whether the game's Controller Rumble is on: Vibration, in the helper, decides
     assert w(0xa24c98)==0x79c04901; put(0xa24c98,0x14000000|((MORE['more_choice']-0xa24c98)>>2&0x3ffffff)) # where some dialogs start
     # waits up to 100 ms were left out; now up to 20 (sound_delay leaves out the rest for anything but guns)
     assert w(0xe6b678)==0x7101969f; put(0xe6b678,0x7100569f)
@@ -107,17 +108,28 @@ def manifest(x):
     if x=='v0.13.5': return x+'.'+MOD
     return x
 
+# our icon: a round one that fills the home screen's shape, in place of the old one's gradient, and a square one in the app
+ICONS={'res/drawable/$halo3_mark__0.xml':'home.png','res/drawable/halo3_mark.xml':'mark.png'}
+def icon(d):
+    # the picture is the background, so that every phone cuts it to its own shape; nothing is in front
+    d=bytearray(d); back,drawable=[[i for i in range(0,len(d)-7,4) if d[i:i+8]==struct.pack('<HBBI',8,0,1,k)] for k in(0x7f010000,0x7f020001)]; inset=[i for i in range(0,len(d)-7,4) if d[i:i+8]==struct.pack('<HBBI',8,0,6,0xf5c2930)]
+    assert len(back)==len(drawable)==len(inset)==1
+    struct.pack_into('<I',d,back[0]+4,0x7f020000); struct.pack_into('<I',d,drawable[0]+4,0x0106000d); # android.R.color.transparent
+    struct.pack_into('<I',d,inset[0]+4,0)
+    return bytes(d)
 zi=zipfile.ZipFile(src); out=open(dst,'wb'); cd=b''; cnt=0
 items=[(i.filename,i.compress_type,None) for i in zi.infolist()]+[('classes2.dex',8,dex2),('lib/arm64-v8a/libhalo3tuning.so',0,helper)]
 for name,ctype,d in items:
     if name.startswith('META-INF/'): continue
     if d is None: d=zi.read(name)
     if name=='classes.dex': d=dex
+    if name in ICONS: d=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'src/icon',ICONS[name]),'rb').read(); name=name[:-4]+'.png'; ctype=0
+    elif name=='res/mipmap-anydpi-v26/halo3.xml': d=icon(d)
     if name.endswith('/libhalo3.so'): d=patch_so(d)
     elif name=='assets/update-url.txt': assert d.count(b'summers-aaron/halo-3')==1; d=d.replace(b'summers-aaron/halo-3',REPO.encode())
     elif name=='AndroidManifest.xml': d=permit(d,'android.permission.VIBRATE')
     elif name=='res/xml/shortcuts.xml': d=patch_xml(d,lambda x:NEW if x==OLD else x)
-    elif name=='resources.arsc': d=patch_xml(d,lambda x:'Launcher Settings' if x=='Setup & Updates' else x,12)
+    elif name=='resources.arsc': d=patch_xml(d,lambda x:'Launcher Settings' if x=='Setup & Updates' else x[:-4]+'.png' if x in ICONS else x,12)
     st=ctype==0; c=d
     if not st: z=zlib.compressobj(9,8,-15); c=z.compress(d)+z.flush()
     fn=name.encode(); pos=out.tell(); ex=b''

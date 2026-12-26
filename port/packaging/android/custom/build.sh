@@ -22,7 +22,7 @@ llvm-nm more.elf | awk '/more_/{print $1, $3}' > more.txt
 # helper library
 stub() { local so=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' $f $f $f; done > st.s; clang --target=aarch64-linux-android28 -c st.s -o st.o; ld.lld -shared -soname $so -o $so st.o; }
 stub libdl.so dlopen dlsym; stub liblog.so __android_log_write
-stub libc.so ioctl open read pread write close rename mprotect malloc free memset memcpy clock_gettime
+stub libc.so ioctl open read pread write close rename mprotect malloc free memset memcpy strcmp clock_gettime
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fno-builtin -Wall -fvisibility=hidden -c "$here/src/tuning.c" -o tuning.o
 clang --target=aarch64-linux-android28 -O2 -fPIC -ffreestanding -fvisibility=hidden -DPORT_MS_ABI= -c "$here/src/xma_decoder.c" -o xma.o
 clang --target=aarch64-linux-android28 -c "$here/src/cap.s" -o cap.o
@@ -58,6 +58,12 @@ put('const-string v5, "HALO 3"','const-string v5, "Halo 3 - Topher\'s Mod"')
 # our page, under the Updates box's last button (v0)
 i=one(s,'"Check for updates"'); a='    invoke-virtual {v0, v2}, Landroid/widget/Button;->setEnabled(Z)V\n'; i=s.index(a,i)+len(a)
 s=s[:i]+'\n    invoke-static {p0, v0}, '+T+'link(Landroid/app/Activity;Landroid/widget/Button;)V\n'+s[i:]
+# the page shrinks to fit
+i=s.index('.method private layout()V'); j=s.index('.end method',i); assert s[i:j].count('    return-void\n')==1; k=s.index('    return-void\n',i)
+s=s[:k]+'    invoke-static {p0}, '+T+'fit(Landroid/app/Activity;)V\n\n'+s[k:]
+# and once Settings is there as well, the order of the boxes and one of our own
+i=one(s,'"Open settings"'); a='->action(Landroid/widget/LinearLayout;Ljava/lang/String;ZLjava/lang/Runnable;)Landroid/widget/Button;\n'; i=s.index(a,i)+len(a); assert s[i:].lstrip().startswith(':cond_')
+s=s[:i]+'\n    invoke-static {p0}, '+T+'arrange(Landroid/app/Activity;)V\n'+s[i:]
 put('"Auto-launch when ready"','"Start the game right away (skip this launcher)"')
 put('"Long-press the app icon for Setup & Updates."','"To get back here, long-press the app icon and tap Launcher Settings."')
 L='Lio/github/summers_aaron/halo3/Halo3LauncherActivity;->'; B='\n    invoke-static {p0}, '+T+'boot(Landroid/app/Activity;)V\n'

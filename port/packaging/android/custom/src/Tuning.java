@@ -29,14 +29,17 @@ import java.util.*;
 
 /** Stick dead zones, field of view and louder guns for the patched build. */
 public final class Tuning {
-    private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
+    private static final int CYAN = 0xff9ddcef, GOLD = 0xffefc477, TEXT = 0xffedf4f8, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device, meter;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device, vibration, meter, reticle, growth, gyroWhen, flipGyro;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
     static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble, int device, int meter);
+    static native void vibration(int by);
+    static native void reticle(int size, int growth);
+    static native void aiming(int when, int gyro);
     static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
     static native boolean menu();
@@ -76,6 +79,22 @@ public final class Tuning {
     private static int gyro(Properties p, String key) {
         int both = value(p, "gyro", 3, 0, 11);
         return value(p, key, both == 0 ? 0 : both + 1, 0, 12);
+    }
+    /** What vibrates (0 off, 1 the device, 2 the controller, 3 both), then how hard each does, by 25%. Before there was this setting, the
+     *  game's own switch was over both, and each could be at 0. The device's was at first, so that does not count as chosen. */
+    private static int[] vibration(Properties p, Activity a) {
+        int device = value(p, "device", 4, 0, 4), pad = value(p, "rumble", 4, 0, 8), by = pad == 0 ? 1 : 3;
+        try {
+            String own = new GameIni(new File(a.getFilesDir(), "halo3.ini")).get("input", "controller_rumble", "1").trim();
+            if (own.equals("0") || own.equalsIgnoreCase("off") || own.equalsIgnoreCase("false") || own.equalsIgnoreCase("no")) by = 0;
+        } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "The game's settings cannot be read", e); }
+        return new int[] {value(p, "vibration", by, 0, 3), device == 0 ? 4 : device, pad == 0 ? 4 : pad};
+    }
+    /** When it works (0 off, 1 while aiming, 2 always), then how far sideways and up. Before there was an Off, it was both ways at 0. */
+    private static int[] gyro(Properties p) {
+        int x = gyro(p, "gyrox"), y = gyro(p, "gyroy");
+        boolean off = p.getProperty("gyroaim") == null && x == 0 && y == 0;
+        return new int[] {off ? 0 : value(p, "gyroaim", 1, 0, 2), off ? 4 : x, off ? 4 : y};
     }
     private static int value(Properties p, String key, int fallback, int low, int high) {
         try { return Math.max(low, Math.min(high, Integer.parseInt(p.getProperty(key, "").trim()))); }
@@ -119,13 +138,17 @@ public final class Tuning {
         try {
             Properties p = load(file(a));
             int l = value(p, "left", 5, 0, MAX_DEAD_ZONE), r = value(p, "right", 5, 0, MAX_DEAD_ZONE);
-            int f = value(p, "fov", 70, MIN_FOV, MAX_FOV);
-            int w = value(p, "weapon", 1, 0, 1), g = guns(p);
+            int f = value(p, "fov", 85, MIN_FOV, MAX_FOV);
+            int w = value(p, "weapon", 0, 0, 1), g = guns(p);
             String list = "";
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4), value(p, "meter", 0, 0, 2));
+            int[] gyro = gyro(p), shake = vibration(p, a);
+            vibration(shake[0]);
+            reticle(10 * Math.round(value(p, "reticle", 100, 50, 200) / 10f), value(p, "growth", 1, 0, 1));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro[1], gyro[2], shake[2], shake[1], value(p, "meter", 0, 0, 2));
+            aiming(gyro[0], value(p, "flipgyro", 0, 0, 3));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
             if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); Shake.start(a); Meter.start(a); }
@@ -287,25 +310,98 @@ public final class Tuning {
         }
     }
     private static final String HOME = "https://github.com/xTopher1049/Halo3-TophersMod";
-    /** In the launcher's Updates box, below `last`: buttons like the others that open the mod's page, and the one for tips. */
-    public static void link(final Activity a, Button last) {
+    private static Button action(final Activity a, LinearLayout box, String title, final String page) throws ReflectiveOperationException {
+        java.lang.reflect.Method action = a.getClass().getDeclaredMethod("action", LinearLayout.class, String.class, boolean.class, Runnable.class);
+        action.setAccessible(true);
+        return (Button)action.invoke(a, box, title, false, new Runnable() {
+            @Override public void run() { open(a, page); }
+        });
+    }
+    private static LinearLayout pair(Activity a, LinearLayout box) {
+        LinearLayout both = new LinearLayout(a);
+        box.addView(both, new LinearLayout.LayoutParams(-1, -2));
+        return both;
+    }
+    /** In the launcher's Updates box, whose last button is `last`: one like it that opens the mod's page, beside it on an upright screen. */
+    public static void link(Activity a, Button last) {
         try {
-            java.lang.reflect.Method action = a.getClass().getDeclaredMethod("action", LinearLayout.class, String.class, boolean.class, Runnable.class);
-            action.setAccessible(true);
-            action.invoke(a, (LinearLayout)last.getParent(), "View on GitHub", false, new Runnable() {
-                @Override public void run() { open(a, HOME); }
-            });
             LinearLayout box = (LinearLayout)last.getParent();
-            TextView words = new TextView(a);
-            words.setText(TIP);
-            words.setTextSize(14);
-            words.setTextColor(MUTED);
-            words.setPadding(0, (int)(16 * a.getResources().getDisplayMetrics().density), 0, 0);
-            box.addView(words);
-            action.invoke(a, box, "Buy me a coffee", false, new Runnable() {
-                @Override public void run() { open(a, COFFEE); }
-            });
+            if (((LinearLayout)((View)box.getParent()).getParent()).getOrientation() == LinearLayout.HORIZONTAL) { action(a, box, "View on GitHub", HOME); return; }
+            LinearLayout.LayoutParams at = (LinearLayout.LayoutParams)last.getLayoutParams();
+            box.removeView(last);
+            LinearLayout both = pair(a, box);
+            at.width = 0; at.height = -1; at.weight = 1; // as the launcher does with buttons side by side
+            both.addView(last, at);
+            if ("Check for updates".contentEquals(last.getText())) last.setText("Check");
+            action(a, both, "GitHub", HOME);
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "No link", e); }
+    }
+    /** The launcher's page, drawn smaller when it would not fit on the screen, down to SMALLEST; what is left over scrolls. */
+    private static final class Fit extends ViewGroup {
+        private static final float SMALLEST = 0.75f, STEP = 0.01f;
+        int room; // the height to fit into
+        Fit(Context c) { super(c); }
+        @Override protected void onMeasure(int width, int height) {
+            View page = getChildAt(0);
+            int wide = MeasureSpec.getSize(width), any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            float size = 1;
+            for (;; size = Math.max(SMALLEST, size - STEP)) { // text wraps differently on a wider page, so each size is tried
+                page.measure(MeasureSpec.makeMeasureSpec(Math.round(wide / size), MeasureSpec.EXACTLY), any);
+                if (size <= SMALLEST || page.getMeasuredHeight() * size <= room) break;
+            }
+            page.setPivotX(0);
+            page.setPivotY(0);
+            page.setScaleX(size);
+            page.setScaleY(size);
+            setMeasuredDimension(wide, (int)Math.ceil(page.getMeasuredHeight() * size));
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            View page = getChildAt(0);
+            page.layout(0, 0, page.getMeasuredWidth(), page.getMeasuredHeight());
+        }
+    }
+    /** Each time the launcher has laid out its page. */
+    public static void fit(Activity a) {
+        try {
+            final View page = (View)field(a, "content"), scroll = (View)field(a, "scroll");
+            LinearLayout center = (LinearLayout)page.getParent();
+            final Fit fit = new Fit(a);
+            ViewGroup.LayoutParams at = page.getLayoutParams();
+            center.removeView(page);
+            fit.addView(page, new ViewGroup.LayoutParams(-1, -2));
+            center.addView(fit, at);
+            // The one place that knows the height of the screen before the page is measured.
+            FrameLayout all = new FrameLayout(a) {
+                @Override protected void onMeasure(int width, int height) {
+                    int room = MeasureSpec.getSize(height) - scroll.getPaddingTop() - scroll.getPaddingBottom();
+                    if (room != fit.room) { fit.room = room; fit.requestLayout(); }
+                    super.onMeasure(width, height);
+                }
+            };
+            ((ViewGroup)scroll.getParent()).removeView(scroll);
+            all.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+            a.setContentView(all);
+            scroll.requestApplyInsets();
+        } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "Not made to fit", e); }
+    }
+    /** Once the launcher's boxes are there: Settings goes above Updates, and a last box is for tips and ideas. Across, that is the left column. */
+    public static void arrange(Activity a) {
+        try {
+            LinearLayout first = (LinearLayout)field(a, "primary"), second = (LinearLayout)field(a, "secondary");
+            View updates = second.getChildAt(0);
+            second.removeView(updates);
+            second.addView(updates);
+            java.lang.reflect.Method card = a.getClass().getDeclaredMethod("card", LinearLayout.class, boolean.class);
+            java.lang.reflect.Method label = a.getClass().getDeclaredMethod("label", LinearLayout.class, String.class, int.class, int.class);
+            card.setAccessible(true);
+            label.setAccessible(true);
+            LinearLayout box = (LinearLayout)card.invoke(a, ((LinearLayout)first.getParent()).getOrientation() == LinearLayout.HORIZONTAL ? first : second, false);
+            ((android.graphics.drawable.GradientDrawable)box.getBackground()).setStroke(Math.max(1, Math.round(a.getResources().getDisplayMetrics().density)), GOLD);
+            label.invoke(a, box, "Support the mod", 19, TEXT);
+            LinearLayout both = pair(a, box);
+            action(a, both, "Buy me a coffee", COFFEE);
+            action(a, both, "Suggest an idea", HOME + "/issues/new");
+        } catch (ReflectiveOperationException | RuntimeException e) { Log.w("Halo3Tuning", "No support box", e); }
     }
     private static Object field(Object of, String name) throws ReflectiveOperationException {
         java.lang.reflect.Field f = of.getClass().getDeclaredField(name);
@@ -363,14 +459,41 @@ public final class Tuning {
     }
 
     /** Called by the launcher's Settings dialog. */
-    public static void add(Activity a, LinearLayout form) {
+    public static void add(Activity a, final LinearLayout form) {
         file = file(a);
         Properties p = load(file);
+        final int[] shake = vibration(p, a);
+        String[] shakes = new String[8];
+        for (int i = 0; i < shakes.length; i++) shakes[i] = 25 * (i + 1) + "%";
+        final android.os.Vibrator motor = (android.os.Vibrator)a.getSystemService(Context.VIBRATOR_SERVICE);
+        final boolean moves = motor != null && motor.hasVibrator();
+        vibration = spinner(a, form, "Vibration", new String[] {"Off", "Device", "Controller", "Both"}, shake[0]);
+        device = spinner(a, form, moves ? "Device strength" : "Device strength (no vibration motor found)", Arrays.copyOf(shakes, 4), shake[1] - 1);
+        device.setEnabled(moves);
+        rumble = spinner(a, form, "Controller strength (USB controllers in Xbox mode)", shakes, shake[2] - 1);
+        under(a, form, device, rumble);
+        shakeRows(form, shake[0]);
+        AdapterView.OnItemSelectedListener feel = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> list, View v, int at, long id) {
+                int which = list == vibration ? 0 : 1, now = which == 0 ? at : at + 1;
+                if (which == 0) shakeRows(form, at);
+                if (shake[which] == now) return; // it also comes when the list is first shown
+                shake[which] = now;
+                if (moves && (shake[0] & 1) != 0) try {
+                    motor.cancel();
+                    motor.vibrate(android.os.VibrationEffect.createOneShot(350, motor.hasAmplitudeControl() ? 255 * shake[1] / 4 : android.os.VibrationEffect.DEFAULT_AMPLITUDE), null);
+                } catch (RuntimeException e) { Log.w("Halo3Tuning", "No buzz", e); }
+            }
+            @Override public void onNothingSelected(AdapterView<?> list) {}
+        };
+        vibration.setOnItemSelectedListener(feel);
+        device.setOnItemSelectedListener(feel);
         left = row(a, form, "Left stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "left", 5, 0, MAX_DEAD_ZONE));
         right = row(a, form, "Right stick dead zone", 0, MAX_DEAD_ZONE, "%", value(p, "right", 5, 0, MAX_DEAD_ZONE));
-        fov = row(a, form, "Field of view (70\u00b0 is standard)", MIN_FOV, MAX_FOV, "\u00b0", value(p, "fov", 70, MIN_FOV, MAX_FOV));
+        String[] flips = {"Off", "Vertical", "Horizontal", "Both"};
+        fov = row(a, form, "Field of view (70\u00b0 is standard)", MIN_FOV, MAX_FOV, "\u00b0", value(p, "fov", 85, MIN_FOV, MAX_FOV));
         weapon = spinner(a, form, "Weapon size on screen",
-                new String[] {"Scales with FOV", "Same as standard"}, value(p, "weapon", 1, 0, 1));
+                new String[] {"Scales with FOV", "Same as standard"}, value(p, "weapon", 0, 0, 1));
         String[] volumes = new String[10];
         for (int i = 0; i < volumes.length; i++) volumes[i] = (i + 1) + "x";
         guns = spinner(a, form, "Louder weapons (1x is standard)", volumes, guns(p) / 100 - 1);
@@ -383,18 +506,27 @@ public final class Tuning {
         tap = spinner(a, form, "Improve AR single shot delay", new String[] {"Off (standard)", "On"}, tap(p));
         aim = spinner(a, form, "Aim style (everyone in a game must match)", new String[] {"Halo 3 (standard)", "Halo CE"}, value(p, "aim", 0, 0, 1));
         flash = spinner(a, form, "Flashlight", new String[] {"Original", "Realistic"}, flash(p));
+        String[] sizes = new String[16];
+        for (int i = 0; i < sizes.length; i++) sizes[i] = 50 + 10 * i + "%";
+        reticle = spinner(a, form, "Reticle size (100% is standard)", sizes, Math.round((value(p, "reticle", 100, 50, 200) - 50) / 10f));
+        growth = spinner(a, form, "Reticle growth (as shots stray)", new String[] {"Off", "On"}, value(p, "growth", 1, 0, 1));
         meter = spinner(a, form, "FPS meter (top left corner)", new String[] {"Off", "FPS", "FPS + Graph"}, value(p, "meter", 0, 0, 2));
         sprint = spinner(a, form, "Sprint (click the left stick while running)", new String[] {"Off (standard)", "On"}, value(p, "sprint", 1, 0, 1));
         sights = spinner(a, form, "Aim down sights (hold the left trigger)", new String[] {"Off (standard)", "On (grenades on the left bumper)"}, value(p, "sights", 1, 0, 1));
         String[] speeds = new String[13];
         for (int i = 0; i < speeds.length; i++) speeds[i] = i == 0 ? "Off" : 25 * i + "%";
-        gyroX = spinner(a, form, "Gyro horizontal (while aiming down sights)", speeds, gyro(p, "gyrox"));
-        gyroY = spinner(a, form, "Gyro vertical (while aiming down sights)", speeds, gyro(p, "gyroy"));
+        int[] gyro = gyro(p);
+        gyroWhen = spinner(a, form, "Gyro aiming", new String[] {"Off", "While aiming down sights", "Always"}, gyro[0]);
+        gyroX = spinner(a, form, "Gyro horizontal", speeds, gyro[1]);
+        gyroY = spinner(a, form, "Gyro vertical", speeds, gyro[2]);
+        flipGyro = spinner(a, form, "Invert gyro", flips, value(p, "flipgyro", 0, 0, 3));
+        under(a, form, gyroX, gyroY, flipGyro);
+        gyroRows(form, gyro[0] != 0);
+        gyroWhen.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> list, View v, int at, long id) { gyroRows(form, at != 0); }
+            @Override public void onNothingSelected(AdapterView<?> list) {}
+        });
         recoil = spinner(a, form, "Recoil", new String[] {"Off (standard)", "On (your aim climbs)"}, value(p, "recoil", 1, 0, 1));
-        String[] shakes = new String[9];
-        for (int i = 0; i < shakes.length; i++) shakes[i] = i == 0 ? "Off" : 25 * i + "%";
-        rumble = spinner(a, form, "Rumble strength (USB controllers in Xbox mode)", shakes, value(p, "rumble", 4, 0, 8));
-        device = spinner(a, form, "Device vibration (phones and tablets with a motor)", Arrays.copyOf(shakes, 5), value(p, "device", 0, 0, 4));
         TextView note = new TextView(a);
         note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Display, Graphics, and Audio & Network.");
         note.setTextSize(14);
@@ -413,7 +545,7 @@ public final class Tuning {
     public static boolean pressed() {
         try { return back(); } catch (Throwable t) { return false; }
     }
-    private static final int MARK = 0x7f020001, NAVY = 0xff0b121a; // the ring the app starts with, and what is behind it
+    private static final int ICON = 0x7f030000, NAVY = 0xff0b121a; // the app's icon, which it starts with, and what is behind it
     private static final long SPLASH = 2000;
     private static View splash;
     private static long since;
@@ -423,8 +555,8 @@ public final class Tuning {
         cover.setBackgroundColor(NAVY);
         cover.setClickable(true);
         ImageView mark = new ImageView(a);
-        mark.setImageResource(MARK);
-        int size = (int)(219 * a.getResources().getDisplayMetrics().density); // as large as Android has just shown it
+        mark.setImageDrawable(a.getDrawable(ICON)); // cut to the phone's own shape
+        int size = (int)(192 * a.getResources().getDisplayMetrics().density); // as large as Android has just shown it
         cover.addView(mark, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
         ((ViewGroup)a.getWindow().getDecorView()).addView(cover, new ViewGroup.LayoutParams(-1, -1));
         splash = cover;
@@ -460,6 +592,24 @@ public final class Tuning {
             }, SPLASH + 3000);
         } catch (RuntimeException e) { Log.w("Halo3Tuning", "Launcher shown", e); }
     }
+    /** Sets lists in, below the one they belong to; the name of each comes just before it. */
+    private static void under(Activity a, LinearLayout form, Spinner... lists) {
+        for (Spinner s : lists)
+            for (View v : new View[] {form.getChildAt(form.indexOfChild(s) - 1), s}) {
+                LinearLayout.LayoutParams at = (LinearLayout.LayoutParams)v.getLayoutParams();
+                at.setMarginStart((int)(24 * a.getResources().getDisplayMetrics().density));
+                v.setLayoutParams(at);
+            }
+    }
+    /** They are only there while they matter. */
+    private static void show(LinearLayout form, boolean on, Spinner... lists) {
+        for (Spinner s : lists) {
+            s.setVisibility(on ? View.VISIBLE : View.GONE);
+            form.getChildAt(form.indexOfChild(s) - 1).setVisibility(on ? View.VISIBLE : View.GONE);
+        }
+    }
+    private static void gyroRows(LinearLayout form, boolean on) { show(form, on, gyroX, gyroY, flipGyro); }
+    private static void shakeRows(LinearLayout form, int by) { show(form, (by & 1) != 0, device); show(form, (by & 2) != 0, rumble); }
     private static Spinner row(Activity a, LinearLayout form, String title, int low, int high, String unit, int now) {
         String[] items = new String[high - low + 1];
         for (int i = 0; i < items.length; i++) items[i] = (low + i) + unit;
@@ -503,8 +653,13 @@ public final class Tuning {
         p.setProperty("sights", "" + sights.getSelectedItemPosition());
         p.setProperty("gyrox", "" + gyroX.getSelectedItemPosition());
         p.setProperty("gyroy", "" + gyroY.getSelectedItemPosition());
-        p.setProperty("rumble", "" + rumble.getSelectedItemPosition());
-        p.setProperty("device", "" + device.getSelectedItemPosition());
+        p.setProperty("gyroaim", "" + gyroWhen.getSelectedItemPosition());
+        p.setProperty("flipgyro", "" + flipGyro.getSelectedItemPosition());
+        p.setProperty("vibration", "" + vibration.getSelectedItemPosition());
+        p.setProperty("rumble", "" + (1 + rumble.getSelectedItemPosition()));
+        p.setProperty("device", "" + (1 + device.getSelectedItemPosition()));
+        p.setProperty("reticle", "" + (50 + 10 * reticle.getSelectedItemPosition()));
+        p.setProperty("growth", "" + growth.getSelectedItemPosition());
         p.setProperty("meter", "" + meter.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());

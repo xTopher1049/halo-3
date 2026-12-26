@@ -7,11 +7,13 @@ import android.media.AudioAttributes;
 import android.os.*;
 import android.util.Log;
 
-/** The device's own vibration motor, along with the game. Off unless the player turns it on, and only while the game is in front. */
+/** The device's own vibration motor, along with the game. Only while the game is in front. */
 final class Shake {
     private static final String TAG = "Halo3Shake";
     /** How hard to vibrate now, 0 to 255; -1 while the setting is off. */
     static native int wanted();
+    /** This device has a motor. */
+    static native void found();
 
     private static final long LASTS = 600, RENEW = 450, APART = 40; // ms. Should we ever fail to stop it, it ends by itself.
     private static final int LEAST = 40; // where motors that only know on and off come on
@@ -23,6 +25,7 @@ final class Shake {
             Vibrator v = (Vibrator)a.getSystemService(Context.VIBRATOR_SERVICE);
             if (only != null) return;
             if (v == null || !v.hasVibrator()) { Log.i(TAG, "This device has no vibration motor"); return; }
+            found();
             only = new Shake(a, v);
         } catch (RuntimeException e) { Log.w(TAG, "No device vibration", e); }
     }
@@ -68,7 +71,7 @@ final class Shake {
                     // Every change starts the motor anew, so small ones are left out and the rest are kept apart. Off is at once.
                     if (to == 0 ? last != 0 : last == 0 || time - when >= RENEW || Math.abs(to - last) > 12 && time - when >= APART) set(to, time);
                 }
-                Thread.sleep(now < 0 ? 200 : 10);
+                Thread.sleep(now < 0 ? 50 : 10);
             }
         } catch (InterruptedException e) { /* nobody does */
         } catch (RuntimeException e) { Log.w(TAG, "Device vibration stopped working", e); }

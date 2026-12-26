@@ -19,7 +19,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 ### Aiming down sights
 - **Hold LT to aim.** All ten guns without a scope come up to your eye, with the sights on the crosshair.
 - **Zoom:** 1.7x for pistols and 2x for the other guns without a scope.
-- **While aiming:** you walk 50% slower, the gun is held steadier, the reticle shrinks and the edges of the screen blur.
+- **While aiming:** you walk 50% slower, the gun is held steadier, the reticle gets 20% smaller and the edges of the screen blur.
 - **Truer shots:** 30% less spread and 30% more range with guns that have no scope.
 - **Scoped guns** use LT too. On the Sniper Rifle and Beam Rifle, a light pull gives 5x and a full pull 10x. On triggers that are only on or off, click the right stick to switch.
 - **Moved buttons:** right stick click is the helmet's 2x zoom, and grenades are on LB. Dual wielding is off while this setting is on.
@@ -28,26 +28,32 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 ### Gyro aiming
 Hold LT to bring up the sights, get close with the stick, then tilt the device that last little bit onto a helmet.
 
-- **Only while aiming:** moving the device does nothing until you hold LT, and the stick always works.
+- **Aiming, Always or Off:** by default, moving the device does nothing until you hold LT. Always keeps it on all the time, in vehicles too. The stick works either way.
 - **Steady:** it slows down as scopes zoom in and ignores small hand shake.
-- **Your own feel:** Gyro Horizontal and Gyro Vertical are separate, up to 300%.
+- **Your own feel:** Gyro Horizontal and Gyro Vertical are separate, up to 300%, and Invert Gyro flips either one or both.
 
-It is on by default. To turn it off, set both to Off under Game Controls.
+The setting is Gyro Aiming, under Game Controls. With it off, the other gyro settings are hidden.
 
 ### Rumble and vibration
 Halo sends out rumble as you play, but on Android it went nowhere. The mod passes it on.
 
-- **Controller rumble:** goes straight to your controller over USB, with no root and no extra apps, up to 200%. It works with USB controllers in Xbox mode, and was tested with the GameSir G8+ MFi. On that one, hold the 3-line and 3-dot buttons until the light turns green, then allow USB access.
-- **Device vibration:** your phone or tablet vibrates too, together with controller rumble or by itself. It is off by default, and needs a device with a vibration motor.
+- **Controller:** rumble goes straight to your controller over USB, with no root and no extra apps, up to 200%. It works with USB controllers in Xbox mode, and was tested with the GameSir G8+ MFi. On that one, hold the 3-line and 3-dot buttons until the light turns green, then allow USB access.
+- **Device:** your phone, tablet or handheld vibrates too. It needs a vibration motor.
 
-Both are under Game Controls, and need Halo's own Controller Rumble to be on.
+One setting under Game Controls, Vibration, picks Device, Controller, Both or Off. It is on Both by default. Each has its own strength below it, and you feel a short buzz when you change them. If one says Not Found, the mod can't find that controller or motor.
 
 ### Magnum
 - **Faster:** up to 5 shots a second, up from about 2. It still fires one bullet per trigger pull.
-- **Less accurate the faster you fire:** each quick shot strays a little more, and the reticle widens to show it. Pause for half a second and it is fully accurate again. At the old pace it is as accurate as ever.
+- **Less accurate the faster you fire:** each quick shot strays a little more, and the reticle grows to show it. Pause for half a second and it is fully accurate again. At the old pace it is as accurate as ever.
 - **Animation:** it speeds up to keep pace with your shots.
 
 This one is always on, and only for players. Enemies and marines fire their Magnums as before.
+
+### Reticle
+- **Reticle Growth:** the reticle grows as your gun gets less accurate and shrinks back as it recovers. It follows how far your shots can really stray, the same way for every gun: holding the trigger on an Assault Rifle nearly doubles it, while a Battle Rifle's barely moves. It only changes what you see. On by default.
+- **Reticle Size:** 50 to 200%. Scopes stay as they are.
+
+Both are under Display.
 
 ### Movement and controls
 
@@ -76,8 +82,8 @@ You can use either one or both. They also behave more like real lights:
 It is on by default. To go back to the original, set Flashlight to Original under Graphics. If you have changed any setting in an older version, yours may still be on Original.
 
 ### Graphics
-- **Field of view:** 60 to 120.
-- **Weapon size:** the same at any field of view, or scaled with it.
+- **Field of view:** 60 to 120. The default is 85; the original is 70.
+- **Weapon size:** scales with the field of view by default, or stays the same at any.
 - **FPS meter:** shows the frame rate in the corner of the screen, alone or with a graph of how long each frame took over the last 3 seconds. It is off by default, under Display.
 
 ### Sound
@@ -99,6 +105,7 @@ The effect starts at 15 m. The setting is called Enhanced Weapon Effects. You ca
 - Exit Game in the main menu, and "Really exit?" on B or Back.
 - Yes is highlighted first for End Game and Save and Quit.
 - Settings pages show 10 rows instead of 7.
+- The settings are in the launcher too, and its page shrinks so that most of it fits on one screen.
 - Updates come from this repository.
 - Skip the intro videos, or go straight into the game past the launcher.
 

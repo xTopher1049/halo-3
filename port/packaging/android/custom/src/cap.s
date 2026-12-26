@@ -200,13 +200,31 @@ hook_pose:
 .globl hook_reticle
 .hidden hook_reticle
 hook_reticle:
+ // The game draws by the lengths of the place's sides and leaves its scale (w8, 1) out, so it is the sides that grow: the first is
+ // in x9, on its way there, the second still on the stack. d3 and w0 are in use, x21 is the piece.
  cmp w20, #4
  b.ne 1f
  cmp w22, #3
  b.hi 1f
- adrp x16, g_reticle
- add x16, x16, :lo12:g_reticle
- ldr w8, [x16, w22, uxtw #2]
+ stp x29, x30, [sp, #-48]!
+ stp x0, x8, [sp, #16]
+ str x9, [sp, #32]
+ str d3, [sp, #40]
+ mov x0, x21 // the piece,
+ mov w1, w22
+ ldr x2, [sp, #(48+0x110)] // and where the game goes back to from here
+ bl reticle_size
+ fmov s16, s0
+ ldp x0, x8, [sp, #16]
+ ldr x9, [sp, #32]
+ ldr d3, [sp, #40]
+ ldp x29, x30, [sp], #48
+ fmov d17, x9
+ fmul v17.2s, v17.2s, v16.s[0]
+ fmov x9, d17
+ ldr d17, [sp, #0x50]
+ fmul v17.2s, v17.2s, v16.s[0]
+ str d17, [sp, #0x50]
 1: str w8, [x19]
  ret
  // In place of `fadd s10, s10, s0` (0xae2f48), a shot's recoil: w26 the local player who sees through the shooter's eyes; w0 and
