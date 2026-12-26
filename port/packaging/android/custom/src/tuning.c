@@ -13,7 +13,7 @@ extern int ioctl(int,int,...); extern void *malloc(u64); extern void free(void*)
 struct pad { short left, right; float fp_scale, follow_fov; u32 magic; long reserved; void *const *volatile hooks; };
 typedef struct { int id, arg, enabled; char text[96], detail[128], hint[384]; } row_t;
 
-enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, COUNT };
+enum { LEFT, RIGHT, FOV, WEAPON, GUNS, TAP, AIM, FLASH, SPRINT, DISTANT, SIGHTS, RECOIL, MUSIC, VOICES, FEET, GYRO_X, GYRO_Y, RUMBLE, DEVICE, COUNT };
 #define TAP_TICKS 4 /* 133 ms from the first bullet to the second; the rifle's own rate is 3 ticks (a tick is 1/30 s) */
 enum { CONTROLS = -1, GRAPHICS = 1, AUDIO = 3 }; /* the PC settings page a row is on; CONTROLS is Halo's own page */
 static const struct { int page; const char *key, *label, *about; int low, high, step, fallback; } k_rows[COUNT] = {
@@ -35,9 +35,10 @@ static const struct { int page; const char *key, *label, *about; int low, high, 
     { CONTROLS, "gyrox", "GYRO HORIZONTAL", "How far your aim turns left and right as you turn the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 }, /* by 25% */
     { CONTROLS, "gyroy", "GYRO VERTICAL", "How far your aim moves up and down as you tilt the device, while you hold the left trigger. Needs Aim Down Sights. For a TV or a stand, turn both gyro rows off.", 0, 12, 1, 4 },
     { CONTROLS, "rumble", "RUMBLE STRENGTH", "Rumble for USB controllers in Xbox mode. GameSir G8+ MFi: hold the 3-line and 3-dot buttons until the light turns green, then allow USB access. Controller Rumble must be on too.", 0, 8, 1, 4 }, /* by 25% */
+    { CONTROLS, "device", "DEVICE VIBRATION", "Your phone or tablet vibrates along with the game, with or without a controller that rumbles. Pauses while you aim with gyro. Controller Rumble must be on too.", 0, 4, 1, 0 }, /* by 25% */
 };
 static int g_value[COUNT];
-static int g_levels[6] = { 100, 100, 100, 4, 4, 4 }; /* music, voices, footsteps, gyro aiming sideways and up, and rumble, as they are to be at the start */
+static int g_levels[7] = { 100, 100, 100, 4, 4, 4, 0 }; /* music, voices, footsteps, gyro aiming sideways and up, rumble and the device's vibration, as they are to be at the start */
 static char *g_base;
 static struct pad *g_pad;
 static char g_file[512], g_maps[32768];
@@ -1601,6 +1602,11 @@ _Static_assert(sizeof(struct seat) == 0x38 && __builtin_offsetof(struct seat, le
 static volatile int g_usb = -1; /* which of the four it is */
 static volatile u32 g_motors;   /* strong << 16 | weak, as last asked for, */
 static volatile double g_asked_motors; /* and when: the game does so with every frame */
+static volatile int g_first;    /* the first player's controller, */
+static volatile u32 g_shakes;   /* and what the game last asked of its motors, for the device's own */
+static volatile double g_asked_shakes, g_steered; /* when; and when the first player was last seen aiming with gyro */
+static void put_time(volatile double *at) { __atomic_store_n((volatile long *)at, ((union { double d; long l; }) { now() }).l, __ATOMIC_RELEASE); }
+static double ago(const volatile double *at) { return now() - ((union { long l; double d; }) { __atomic_load_n((const volatile long *)at, __ATOMIC_ACQUIRE) }).d; }
 static struct seat *seats(void) { return (struct seat *)(g_base + 0x45ed7d8); }
 static void seats_lock(int on) { ((int (*)(void *))(g_base + (on ? 0x1234d50 : 0x1234da0)))(g_base + 0x45ed7ac); }
 static void vacate(struct seat *s) { memset(s, 0, sizeof *s); }
@@ -1646,21 +1652,30 @@ static int usb_says(int buttons, int triggers, int left, int right) /* triggers:
 }
 static int rumbled(u64 player, u32 strong, u32 weak)
 {
-    if ((int)player == g_usb) { g_motors = (strong & 0xffff) << 16 | (weak & 0xffff); __atomic_store_n((volatile long *)&g_asked_motors, ((union { double d; long l; }) { now() }).l, __ATOMIC_RELEASE); }
+    if ((int)player == g_usb) { g_motors = (strong & 0xffff) << 16 | (weak & 0xffff); put_time(&g_asked_motors); }
+    if ((int)player == g_first) { g_shakes = (strong & 0xffff) << 16 | (weak & 0xffff); put_time(&g_asked_shakes); }
     return ((int (*)(u64, u32, u32))(g_base + 0x116ac30))(player, strong, weak);
 }
 /* What the motors are to do now, strong | weak << 8, 0 to 255. Nothing once the game has not asked for a quarter of a second. */
 static int usb_motors(void)
 {
-    const double ago = now() - ((union { long l; double d; }) { __atomic_load_n((volatile long *)&g_asked_motors, __ATOMIC_ACQUIRE) }).d;
     const u32 motors = g_motors;
-    if (g_usb < 0 || !(ago < 0.25)) return 0;
+    if (g_usb < 0 || !(ago(&g_asked_motors) < 0.25)) return 0;
     int out = 0;
     for (int i = 0; i < 2; i++) {
         const u32 want = (i ? motors & 0xffff : motors >> 16) * (u32)g_value[RUMBLE] / 4 >> 8; /* 4 is 100% */
         out |= (int)(want > 255 ? 255 : want) << 8 * i;
     }
     return out;
+}
+/* The same for the device's one motor, which goes by the stronger of the two. It would shake the sensor that gyro aiming goes by, so
+ * it rests meanwhile. -1: the setting is off. */
+static int device_motor(void)
+{
+    if (!g_value[DEVICE]) return -1;
+    if (!(ago(&g_asked_shakes) < 0.25) || ago(&g_steered) < 0.1) return 0;
+    const u32 both = g_shakes, strong = both >> 16, weak = both & 0xffff;
+    return (int)((strong > weak ? strong : weak) * (u32)g_value[DEVICE] / 4 >> 8);
 }
 /* Gives the controller back to Android's own driver, which claiming it put off. */
 static int usb_back(int fd, int interface_)
@@ -1673,6 +1688,7 @@ static int usb_back(int fd, int interface_)
  * the view, and `sights` takes what has gathered at every look at the controls, but only uses it while aiming. So there is no
  * rest position: it goes on from however the device is held as the aim comes up. */
 #define GYRO_STILL 0.035f /* radians a second, 2 degrees: slower than this it fades out, which leaves out the trembling of hands */
+static volatile int g_gyroscope; /* the device has one */
 static volatile int g_turned[2]; /* to the left and up, in millionths of a radian */
 static void tilt(int gravity, int rotation, long time, float x, float y, float z)
 {
@@ -1686,6 +1702,7 @@ static void tilt(int gravity, int rotation, long time, float x, float y, float z
         if (size > 5.0f && size < 15.0f) { up[0] = right / size; up[1] = top / size; up[2] = z / size; }
         return;
     }
+    g_gyroscope = 1;
     const float dt = (float)(time - last) * 1e-9f;
     last = time;
     if (!(dt > 0.0f && dt < 0.05f) || !(right * right + top * top + z * z < 1e4f)) return;
@@ -1709,6 +1726,7 @@ static void aim_by_gyro(char *user, int aiming, const char *tag, int level, doub
     const int left = __atomic_exchange_n(&g_turned[0], 0, __ATOMIC_RELAXED), up = __atomic_exchange_n(&g_turned[1], 0, __ATOMIC_RELAXED);
     const int fresh = time - before < 0.1 && time >= before; /* else it gathered while the game was paused */
     before = time;
+    if (aiming && g_gyroscope && (g_value[GYRO_X] | g_value[GYRO_Y])) put_time(&g_steered);
     if (!aiming || !fresh || !(g_value[GYRO_X] | g_value[GYRO_Y]) || !tag) return;
     float scale = 0.25e-6f;
     if (level >= 0) { /* as the game works out how close a scope brings things; the closer, the slower */
@@ -1735,6 +1753,7 @@ static void sights(char *user, u32 player, int unit, const char *u, int seat, in
     int on = 0, gyro = 0;
     g_sight[player].on = 0;
     if (pad > 3) return;
+    if (!player) g_first = pad;
     float *const look = (float *)(g_base + 0x12aa000 + 0x34 * pad); /* how fast it turns, sideways and up; then the buttons */
     u8 *const button = (u8 *)(look + 2);
     const u8 *const input = (const u8 *)g_base + 0x12aa0d0 + 0x100 * pad;
@@ -2085,8 +2104,8 @@ static int extend_hud(void)
 }
 
 /* ---- Halo's own Game Controls page: our rows after Controller Rumble ---- */
-enum { OURS = 10, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
-static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO_X, GYRO_Y, RECOIL, RUMBLE };
+enum { OURS = 11, ID_TITLE = 0x72100010, ID_HINT = 0x72100020, ID_VALUE = 0x72100100 };
+static const int k_ours[OURS] = { LEFT, RIGHT, TAP, AIM, SPRINT, SIGHTS, GYRO_X, GYRO_Y, RECOIL, RUMBLE, DEVICE };
 static int ours(int name) { return name >= ID_TITLE && name < ID_TITLE + OURS; }
 enum { TAB_LEFT = 2, TAB_RIGHT = 4 };
 enum { NAME = 0x29c, DESCRIPTION = 0x29e, DISPLAY_NAME = 0x10010, DISPLAY_GROUP = 0x10012, VALUE = 0x10a, ITEMS = 0x1010a };
@@ -2398,21 +2417,22 @@ __attribute__((visibility("default"))) u8 Java_io_github_summers_1aaron_halo3_Us
     return g_base && usb_says(buttons, triggers, left, right);
 }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_UsbPad_motors(void **env, void *cls) { return g_base ? usb_motors() : 0; }
+__attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_Shake_wanted(void **env, void *cls) { return g_base ? device_motor() : -1; }
 __attribute__((visibility("default"))) int Java_io_github_summers_1aaron_halo3_UsbPad_back(void **env, void *cls, int fd, int number) { return usb_back(fd, number); }
 __attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_tilt(void **env, void *cls, u8 gravity, int rotation, long time, float x, float y, float z)
 {
     tilt(gravity, rotation, time, x, y, z);
 }
 /* Before `apply`, which takes them over. */
-__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro_x, int gyro_y, int rumble)
+__attribute__((visibility("default"))) void Java_io_github_summers_1aaron_halo3_Tuning_levels(void **env, void *cls, int music, int voices, int footsteps, int gyro_x, int gyro_y, int rumble, int device)
 {
-    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble;
+    g_levels[0] = music; g_levels[1] = voices; g_levels[2] = footsteps; g_levels[3] = gyro_x; g_levels[4] = gyro_y; g_levels[5] = rumble; g_levels[6] = device;
 }
 __attribute__((visibility("default")))
 int Java_io_github_summers_1aaron_halo3_Tuning_apply(void **env, void *cls, void *settings, void *maps,
     int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprinting, int distant, int sights, int recoil)
 {
-    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5] };
+    const int in[COUNT] = { left, right, fov, weapon, guns, tap, aim, flash, sprinting, distant, sights, recoil, g_levels[0], g_levels[1], g_levels[2], g_levels[3], g_levels[4], g_levels[5], g_levels[6] };
     void *h = dlopen("libhalo3.so", 2 | 4); /* RTLD_NOW | RTLD_NOLOAD */
     if (!h) return 1;
     char *entry = dlsym(h, "ANativeActivity_onCreate");

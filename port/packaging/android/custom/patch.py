@@ -65,7 +65,7 @@ def patch_so(b):
     struct.pack_into('<hhffI16x',b,off+fs,1638,1638,1.0,1.22173047,0x3b465a44)
     return bytes(b)
 
-def patch_xml(d,m,A=8):
+def patch_xml(d,m,A=8,more=()):
     '''new texts for a binary XML file (its string pool is at 8) or the resource table (at 12)'''
     t,h,s,n,sc,f,ss,st=struct.unpack_from('<HHIIIIII',d,A)
     assert t==1 and sc==0; u8=f&256
@@ -76,7 +76,7 @@ def patch_xml(d,m,A=8):
             assert d[o]<128 and d[o+1]<128; S.append(d[o+2:o+2+d[o+1]].decode()); continue
         l=struct.unpack_from('<H',d,o)[0]
         S.append(d[o+2:o+2+2*l].decode('utf-16le'))
-    N=[m(x) for x in S]
+    N=[m(x) for x in S]+list(more); n=len(N)
     off=[];data=b''
     for x in N:
         off.append(len(data))
@@ -87,6 +87,19 @@ def patch_xml(d,m,A=8):
     out=pool+d[A+s:]
     print([ (a,c) for a,c in zip(S,N) if a!=c])
     return d[:4]+struct.pack('<I',A+len(out))+d[8:A]+out
+def permit(d,permission):
+    '''one more <uses-permission>, made from the last one there'''
+    d=patch_xml(d,manifest,more=[permission]); o=8; n=struct.unpack_from('<I',d,16)[0]; at=None
+    def text(i): p=8+struct.unpack_from('<I',d,28)[0]+struct.unpack_from('<I',d,36+4*i)[0]; return d[p+2:p+2+2*struct.unpack_from('<H',d,p)[0]].decode('utf-16le')
+    while o<len(d):
+        t,h,s=struct.unpack_from('<HHI',d,o)
+        if t==0x102 and text(struct.unpack_from('<I',d,o+20)[0])=='uses-permission': at=o
+        o+=s
+    s=struct.unpack_from('<I',d,at+4)[0]; e=at+s; t,h,z=struct.unpack_from('<HHI',d,e)
+    assert t==0x103 and struct.unpack_from('<H',d,at+28)[0]==1 and s==56
+    x=bytearray(d[at:e+z]); struct.pack_into('<I',x,36+8,n-1); struct.pack_into('<I',x,36+16,n-1)
+    d=d[:e+z]+bytes(x)+d[e+z:]
+    return d[:4]+struct.pack('<I',len(d))+d[8:]
 def manifest(x):
     if x==OLD: return NEW
     if x.startswith('.Halo3') or x in('.InstallResultActivity','.PrewarmService'): return OLD+x
@@ -102,7 +115,7 @@ for name,ctype,d in items:
     if name=='classes.dex': d=dex
     if name.endswith('/libhalo3.so'): d=patch_so(d)
     elif name=='assets/update-url.txt': assert d.count(b'summers-aaron/halo-3')==1; d=d.replace(b'summers-aaron/halo-3',REPO.encode())
-    elif name=='AndroidManifest.xml': d=patch_xml(d,manifest)
+    elif name=='AndroidManifest.xml': d=permit(d,'android.permission.VIBRATE')
     elif name=='res/xml/shortcuts.xml': d=patch_xml(d,lambda x:NEW if x==OLD else x)
     elif name=='resources.arsc': d=patch_xml(d,lambda x:'Launcher Settings' if x=='Setup & Updates' else x,12)
     st=ctype==0; c=d

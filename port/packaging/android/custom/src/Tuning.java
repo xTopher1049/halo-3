@@ -31,12 +31,12 @@ import java.util.*;
 public final class Tuning {
     private static final int CYAN = 0xff9ddcef, MUTED = 0xffb2c2cf;
     static final int MAX_DEAD_ZONE = 50, MIN_FOV = 60, MAX_FOV = 120;
-    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble;
+    private static Spinner left, right, fov, weapon, guns, tap, aim, flash, sprint, distance, sights, recoil, music, voices, footsteps, gyroX, gyroY, rumble, device;
     private static Switch intro;
     private static File file;
 
     static native int apply(String settings, String maps, int left, int right, int fov, int weapon, int guns, int tap, int aim, int flash, int sprint, int distance, int sights, int recoil);
-    static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble);
+    static native void levels(int music, int voices, int footsteps, int gyroX, int gyroY, int rumble, int device);
     static native void tilt(boolean gravity, int rotation, long time, float x, float y, float z);
     static native boolean back();
     static native boolean menu();
@@ -123,10 +123,10 @@ public final class Tuning {
             try { list = maps(a); } catch (IOException | RuntimeException e) { Log.w("Halo3Tuning", "No map list", e); }
             System.loadLibrary("halo3");
             System.loadLibrary("halo3tuning");
-            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8));
+            levels(level(p, "music"), level(p, "voices"), level(p, "footsteps"), gyro(p, "gyrox"), gyro(p, "gyroy"), value(p, "rumble", 4, 0, 8), value(p, "device", 0, 0, 4));
             int result = apply(file(a).getPath(), list, l, r, f, w, g, tap(p), value(p, "aim", 0, 0, 1), flash(p),
                     value(p, "sprint", 1, 0, 1), value(p, "distance", 5, 0, 10), value(p, "sights", 1, 0, 1), value(p, "recoil", 1, 0, 1));
-            if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); }
+            if (result == 0 || result == 4) { watch(a); news(a); sounds(); motion(a); UsbPad.start(a); Shake.start(a); }
             Log.i("Halo3Tuning", "left " + l + "% right " + r + "% fov " + f + " result " + result);
         } catch (Throwable t) { Log.e("Halo3Tuning", "Settings not applied; using the built-in defaults", t); }
     }
@@ -359,6 +359,7 @@ public final class Tuning {
         String[] shakes = new String[9];
         for (int i = 0; i < shakes.length; i++) shakes[i] = i == 0 ? "Off" : 25 * i + "%";
         rumble = spinner(a, form, "Rumble strength (USB controllers in Xbox mode)", shakes, value(p, "rumble", 4, 0, 8));
+        device = spinner(a, form, "Device vibration (phones and tablets with a motor)", Arrays.copyOf(shakes, 5), value(p, "device", 0, 0, 4));
         TextView note = new TextView(a);
         note.setText("These apply the next time the game starts. You can also change them while playing, in the in-game settings: Game Controls, Graphics, and Audio & Network.");
         note.setTextSize(14);
@@ -468,6 +469,7 @@ public final class Tuning {
         p.setProperty("gyrox", "" + gyroX.getSelectedItemPosition());
         p.setProperty("gyroy", "" + gyroY.getSelectedItemPosition());
         p.setProperty("rumble", "" + rumble.getSelectedItemPosition());
+        p.setProperty("device", "" + device.getSelectedItemPosition());
         p.setProperty("version", "2");
         p.setProperty("recoil", "" + recoil.getSelectedItemPosition());
         store(p, file);
