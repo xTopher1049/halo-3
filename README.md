@@ -39,7 +39,7 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 The original flashlight is one plain light. The realistic one is two, on the same button:
 
 - **Helmet light:** tap for a soft, wide light that covers what is right around you.
-- **Gun Spotlight:** hold for a narrow, bright beam mounted on the Assault Rifle or Shotgun. It points where the barrel points, so it swings away when you reload.
+- **Weapon Spotlight:** hold for a narrow, bright beam mounted on the Assault Rifle or Shotgun. It points where the barrel points, so it swings away when you reload.
 
 You can use either one or both. They also behave more like real lights:
 
