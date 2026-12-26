@@ -19,8 +19,8 @@ Get the APK from the [releases page](https://github.com/xTopher1049/Halo3-Topher
 ### Aiming down sights
 - **Hold LT to aim.** All ten guns without a scope come up to your eye, with the sights on the crosshair.
 - **Zoom:** 1.7x for pistols and 2x for the other guns without a scope.
-- **While aiming:** you walk 50% slower, the gun is held steadier, the reticle gets 20% smaller and the edges of the screen blur.
-- **Truer shots:** 30% less spread and 30% more range with guns that have no scope.
+- **While aiming:** you walk 50% slower, the gun is held steadier and the edges of the screen blur.
+- **Truer shots:** 30% less spread and 30% more range with guns that have no scope. The reticle gets 20% smaller to show it.
 - **Scoped guns** use LT too. On the Sniper Rifle and Beam Rifle, a light pull gives 5x and a full pull 10x. On triggers that are only on or off, click the right stick to switch.
 - **Moved buttons:** right stick click is the helmet's 2x zoom, and grenades are on LB. Dual wielding is off while this setting is on.
 - **Recoil:** your aim climbs with each shot, half as much from the hip. Not for guns with a scope.
